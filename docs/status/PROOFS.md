@@ -279,7 +279,7 @@ Earlier rows above stay as history; their labels are unchanged (no proof moves t
 
 ## List (b) — needs the AWS accounts
 
-B1–B13: NOT RUN (no AWS accounts yet).
+B1–B13: NOT RUN. Since 2026-12-30 one AWS account runs the starter (PADR-104, one region, one zone); none of these proofs was run there yet, and the ones that need the backup account or Hyderabad cannot run in it.
 
 
 ### M3-18 addendum (2026-11-15): the two lists and the first load on product code
@@ -511,3 +511,18 @@ M17 are still open (`docs/status/M17-CLOSE.md`).
 | m17-operator-view-read-only: every non-read `/v1` route (over 150) refuses a look and a support session; a sweep of reads (real records since §53) writes nothing in the business, meets no read that writes, and logs each read first; a support view is refused customers and messages (403) | 4 of 4, 2026-12-28 (re-run after §53) | `test/proofs/m17-operator-view-read-only.test.ts` |
 | The whole-milestone isolation re-check after the M17-23 fixes | SAFE TO MERGE, no open high or medium finding, 2026-12-27 | 67 of 67 on the 8 fix and proof files; catalog check clean on a fresh template from `01d97ff7`; plus `test/ops-reset-operator-factor.test.ts` (the break-glass reset ends open views, 3 of 3) |
 | Payments end to end (exit criterion 4) | Green against **simulated** provider answers only | `test/payments-online.test.ts`, `test/ops-billing.test.ts`, `test/billing-pay.test.ts`. The real Razorpay and Stripe test modes were never run: a follow-up before the first deployment |
+
+### M15-IX (2027-01-02, branch `m15-ix-c-web` @ `b7fbae48`, not merged, not deployed): A1 rows of the inbox and AI tables
+
+No label changes: A1 stays PARTIAL as a whole. Schema 116 (migrations 000114, 000115 and 000116). These proofs run in the
+full run on GitHub; no local result is recorded in this entry.
+
+| Check | Tests | Evidence |
+|---|---|---|
+| a1-m15-inbox, group A (schema 114): `conversation.team`, `team_member`, `conversation_pin`, `chat_tag`, `conversation_tag`, `auto_assign_rule`, `agent_availability`, `auto_assign_turn` and `conversation.assignee_team_id` | 19 | `test/proofs/a1-m15-inbox.test.ts` |
+| a1-m15-inbox-b, group B (schema 115, new 2027-01-02, commit `c953a4c1`): `conversation.note`, `note_mention`, `quick_reply`, `attachment` and `inbound.media_link`. Forced row level security with exactly the standard policy; each business reads only its own rows and another business's row answers like an unknown id; a change or delete of another business's rows changes nothing; a deleted note stays deleted and is never removed by the application role; a row of B cannot point at A's chat, person or note (composite keys), next to the same statement accepted in B; a write naming another business is refused | 13 | `test/proofs/a1-m15-inbox-b.test.ts` |
+| a1-m15-ai, group C (schema 116): `ai.provider_key`, `ai.job_config`, `ai.settings`, `ai.reply_log` and `conversation.message_stub.sent_by_ai`. The same checks; the AI log is never changed by the application role (its purge deletes old rows only; B's delete of A's rows deletes nothing); only an outbound message may carry "Sent by AI" | 12 | `test/proofs/a1-m15-ai.test.ts` |
+
+Open: `ai.reply_log` is not yet on `NO_UPDATE` in `tools/checks/db-catalog.ts` (the owner's change); the export does not carry
+the group B and C data yet (`not-exported.ts`: `inbox_notes_and_quick_replies`, `ai_assistant`), so a restore loses the "Sent
+by AI" marks.

@@ -47,7 +47,7 @@ const listApi = (reply: ReturnType<typeof json> = json(def(9), 201)) =>
   );
 
 test.describe('custom fields', () => {
-  test('lists the fields of the record type with type, rules and status; archived stays listed; no actions on it', async ({ page }) => {
+  test('lists the fields of the record type with type, rules and status; archived stays listed; only Delete on it', async ({ page }) => {
     await mockApi(page, { '/v1/custom-field-definitions': listApi() });
     await page.goto(PAGE);
     await expect(page.getByRole('heading', { name: 'Custom fields', level: 1 })).toBeVisible();
@@ -58,7 +58,9 @@ test.describe('custom fields', () => {
     await expect(rows.nth(2)).toContainText('Choice');
     await expect(rows.nth(2)).toContainText('2 choices'); // the retired one is not counted
     await expect(rows.nth(3)).toContainText('Archived');
-    await expect(rows.nth(3).getByRole('button')).toHaveCount(0);
+    // an archived field can only be deleted (M15-DEL-UI): no Edit, no Archive
+    await expect(rows.nth(3).getByRole('button')).toHaveCount(1);
+    await expect(rows.nth(3).getByRole('button', { name: /^Delete / })).toBeVisible();
     await expect(rows.nth(4)).toContainText('Sensitive');
   });
 

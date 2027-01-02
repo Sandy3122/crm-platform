@@ -98,7 +98,7 @@ run "log_in_cloudwatch_for_the_login_alarm" {
   }
 
   assert {
-    condition     = one([for p in aws_db_parameter_group.this.parameter : p.value if p.name == "log_connections"]) == "1"
+    condition     = one([for p in aws_db_parameter_group.this.parameter : p.value if p.name == "log_connections"]) == "authorization"
     error_message = "Without log_connections the login alarm never rings."
   }
 

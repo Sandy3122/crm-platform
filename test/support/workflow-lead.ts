@@ -4,6 +4,7 @@
 //
 // Nothing here knows the code the builder writes except what the plan names: the action kinds `change_field`,
 // `change_stage`, `change_location`, `assign`, their params, and the trigger event `inquiry.stage_changed`.
+
 import type pg from 'pg';
 import { buildPermissionCatalogue, composeRuntime } from '../../src/app/compose.ts';
 import { composeWorkerRuntime } from '../../src/app/worker.ts';
@@ -33,6 +34,7 @@ import { ProblemError } from '../../src/platform/http/problems.ts';
 import { addStaffMember } from '../../src/platform/identity/index.ts';
 import { uuidv7 } from '../../src/platform/ids.ts';
 import { createLogger } from '../../src/platform/log/index.ts';
+import { setChatLeads } from '../../src/platform/messaging/chat-leads.ts';
 import { createAccess, Grants } from '../../src/platform/policy/index.ts';
 import type { Runtime } from '../../src/platform/runtime/index.ts';
 import { WorkerPool } from '../../src/platform/work/index.ts';
@@ -486,6 +488,9 @@ export async function world(lab: Lab, label: string, o: { fields?: boolean } = {
   w.admin = { kind: 'membership', id: m.membershipId };
   await grantPermissions(lab.t.db, tenant.tenantId, w.admin, FULL);
   await lab.t.db.withTenant(tenant.tenantId, (tx) => ensureInquirySetup(w.ctx(tx)));
+  // "make leads from new WhatsApp chats" (on by default since M15-S7-4) off: these files count leads, runs and messages of
+  // their own, and a customer's reply must not make one
+  await lab.t.db.withTenant(tenant.tenantId, (tx) => setChatLeads(tx, lab.clock, false, null));
   await lab.t.db.withTenant(tenant.tenantId, async (tx) => {
     for (const s of await listStages(tx)) w.stages.set(s.key, s.id);
     for (const r of await listLostReasons(tx)) w.reasons.set(r.key, r.id);

@@ -45,9 +45,9 @@ Tracks every component in `apps/web/src/components/ui/` per COMPONENT_POLICY.md.
 - URL: n/a · Version / date pulled: 2026-10-25
 - Licence: Apache-2.0 (react-aria-components, checked 2026-10-25; corrected 2026-11-14: the package.json says Apache-2.0)
 - Dependencies added: none (shared) · Bundle cost: ~0.4 KB gzip
-- Adaptations: design tokens, logical properties, shares styling with Select
+- Adaptations: design tokens, logical properties, shares styling with Select; `label`, `description` and `errorMessage` (as on Select), `emptyText` (a line in the list when nothing matches) and `inputProps` (spell-check off, select on focus; its className is merged) added 2026-12-30 for the time zone picker
 - Gallery: `/_gallery` · Tests: pending
-- Used in: —
+- Used in: `src/components/patterns/time-zone-picker.tsx`
 
 ### Checkbox
 - Source: project (React Aria base)
@@ -282,6 +282,15 @@ Tracks every component in `apps/web/src/components/ui/` per COMPONENT_POLICY.md.
 - Adaptations: RTL flip for directional icons
 - Gallery: `/_gallery` · Tests: pending
 - Used in: —
+
+### Disclosure
+- Source: project (native `<details>` and `<summary>`, no library)
+- URL: n/a · Version / date pulled: 2026-12-31
+- Licence: n/a (own code; lucide-react ISC/MIT)
+- Dependencies added: none · Bundle cost: ~0.3 KB gzip
+- Adaptations: chevron at the inline end that turns when open (the same in left-to-right and right-to-left), hover state, visible focus, tokens only. The browser's own keyboard path is kept (Tab to the summary, Enter or Space to open).
+- Gallery: pending · Tests: pending
+- Used in: Website tracking (steps for each website builder, "If it does not work")
 
 ## States
 
@@ -884,3 +893,83 @@ console code (`apps/ops/build/check-web-bundle.ts`).
   moves to the next notice's Dismiss or to `#main`. A list that cannot be read shows nothing. Usable at 390 px.
 - Gallery: none · Tests: `apps/web/tests/platform-notices.spec.ts` (milestone close)
 - Used in: `apps/web/src/components/layout/app-shell.tsx`
+
+### TimeZonePicker (M15-S3)
+- Source: project code on the existing `ComboBox` (React Aria base); no new package, no 21st.dev component. Licence: project code (Apache-2.0 for react-aria-components, as above)
+- Files: `src/components/patterns/time-zone-picker.tsx` (the field: label, help, error, the combobox), `src/lib/time-zones.ts` (validation, the choices, the search; no React, no words). Tests: `src/lib/time-zones.test.ts` (matching and validation only)
+- What it does: one field for every form that asks for a time zone. Options read "Kolkata, India · GMT+5:30" (city from the zone name, country from `Intl.Locale#getTimeZones` and `Intl.DisplayNames`, offset from `Intl.DateTimeFormat` `shortOffset`). Search matches city, country (also in English), zone id, old names and the offset ("india", "kolkata", "calcutta", "GMT+5", "dubai"). The chosen country's zones come first. A zone is valid when the browser can format with it (the server's check), so the country pack's `Asia/Kolkata` is accepted as it is and is one choice with the browser's `Asia/Calcutta`; the held value is never rewritten. Renamed zones are decided by a table of 14 pairs in both directions (the browser's `resolvedOptions` is only the backup), and a pick sends the modern name. Half-typed text is settled on blur or Enter when it can mean one zone, else the text stays, the value is emptied and the field says "Pick a time zone from the list.". Where the browser has no `getTimeZones` (Firefox) the country is left out of the text and nothing is listed first; nothing else changes. The index is kept once per language; the list of zones and the table of countries are built on first focus or when the browser is idle, and at most 100 zones are shown.
+- Dependencies added: none. Bundle cost: the combobox code (about 11 kB gzip) is in the CRM's own lazy chunk (first-run's Location form loads it with `lazy`); in the console it is part of the New business page.
+- Accessibility and direction: label, help, required and error are the combobox's own, so tied to the box; arrow keys, Enter, Escape (React Aria; Escape puts the chosen zone's text back); the list opens when typing or with the arrow key or button, not on focus; the text is selected on focus; the offset is isolated so it keeps its order in right-to-left text; logical properties and tokens only.
+- Used in: `apps/ops/src/pages/new-business.tsx`, `src/pages/first-run.tsx`, `src/screens/settings/locations.tsx` (M15-DEL-UI)
+
+### DeleteDialog: the one Delete dialog for settings (M15-DEL-UI, PADR-107 point 14)
+- Source: project code on the existing `ConfirmDialog` (React Aria base), `SelectField`, `Checkbox`, `RadioGroup`, `Banner`,
+  `Skeleton` and `useWrite`; no new package, no 21st.dev component. Licence: project code (Apache-2.0 for react-aria-components,
+  as above). Dependencies added: none.
+- Files: `src/records/delete-dialog.tsx` (the dialog), `src/records/delete-rules.ts` (pure: the counts to one of four views,
+  whether the action may go on, the counts of a 409 body; test `src/records/delete-rules.test.ts`), `src/records/delete-words.ts`
+  (one line per kind of use, and for a blocker what to do), `src/screens/settings/setting-delete.ts` (the usage, delete and
+  move-and-delete calls of the kinds that share one route shape).
+- What it does: reads `GET …/{id}/usage` when it opens (never kept, `gcTime: 0`) and shows a plain confirm ("This cannot be
+  undone"); or the records that move, per kind, a replacement picker (live items of the same kind, the item left out; a stage:
+  the same category) and "Move and delete"; or the blockers with what to do, with the action off; or the refusal of the last
+  Location or a built-in item. Warnings (roles that pass on, a Location's visibility, an automation's waiting runs) never block.
+  A Location adds "Give the same staff access at …" (off by default). A field with values offers "archive instead"; a choice
+  field maps each choice. The server's 409 counts replace the read ones; a 404 leaves Close only.
+- Accessibility: an `alertdialog` named by its title; Cancel has the first focus; the refusal message takes focus; a fallback
+  focus target when the row (and its button) is gone. Colour is never the only signal (an icon and words on each banner).
+- Bundle cost: about 4.9 kB gzip in its own shared chunk (`delete-dialog-*.js`), plus about 6.5 kB across the screens that use it.
+- Used in: `src/screens/settings/{choice-list,locations,products,referrers,custom-fields,tags}.tsx`,
+  `src/screens/automations/detail.tsx`
+
+### Inbox conversation: window chip, customer panel, composer tools and emoji picker (M15-IX-7)
+- Source: project code on the existing primitives (React Aria base): `Badge`, `Button`, `Popover`, `Tooltip`, `Sheet`,
+  `Skeleton`, the `CommandInput`/`CommandEmpty` look of `Command`, and React Aria's own `ListBox` (grid layout), `ListBoxSection`
+  and `Dialog`. No new package, no 21st.dev component. Licence: project code (Apache-2.0 for react-aria-components, as above).
+  Dependencies added: none.
+- Files: `src/screens/conversation/window-chip.tsx` (the 24-hour window as a chip beside the name: "22h", "45m", "<1m",
+  "Closed"; a screen reader hears the whole sentence), `customer-panel.tsx` (the panel: the Contact's name, phones and e-mails,
+  Location, tags, leads and deals through the existing Contact routes and their cache keys; a list the caller may not read is
+  left out; "Open contact", "Link to a lead" and, with no Contact, "Link to a contact" through the existing dialogs),
+  `composer-tools.tsx` (attach, shown off with "Coming soon" until outbound files exist; emoji; "Send a template"; the caret
+  hook that inserts at the cursor), `emoji-picker.tsx` and `emoji-data.ts` (a lazy chunk: 167 common emoji up to Unicode 12 in
+  five groups, the system's own characters, a search box over English keywords), `composer-text.ts` (pure: the chip's text
+  and the insertion). Test: `composer-text.test.ts` (the chip's formatting and the insertion, nothing else).
+- Privacy: no image, font or other file is fetched for the emoji (no third-party request); the search text stays in component
+  state; the panel's keys hold ids only; nothing goes to an address, a title or storage.
+- Accessibility and direction: the emoji grid is one Tab stop with arrow keys in both directions (React Aria grid layout,
+  mirrored in right-to-left), Enter or a click inserts and puts the focus back in the message box at the caret, Escape closes
+  and returns to the button. Each emoji is named by the character itself, so a screen reader says its name in the person's
+  language. The attach button stays focusable (`aria-disabled`) so its tooltip can be reached. The panel is a labelled
+  `aside` on wide screens (88rem and up; the header button hides and shows it, `aria-expanded`) and a drawer from the
+  inline-end side below that. Logical properties and tokens only.
+- Bundle cost: the inbox chunk 9.56 to 12.9 kB gzip; the emoji picker its own chunk of 2.7 kB gzip, loaded on first open.
+- Used in: `src/screens/conversation/thread.tsx`, `src/screens/conversation/screen.tsx`
+
+### Inbox notes, quick replies and photos or files (M15-IX group B)
+
+- Built on what is there: React Aria Components (`ToggleButtonGroup` through `SegmentedControl`, `Button`, `Input`, `TextArea`),
+  the shared Delete dialog, `Badge`, `Icon`, the emoji caret hook. No new package, no 21st.dev component. Licence: project code
+  (Apache-2.0 for react-aria-components, as above). Dependencies added: none.
+- Files: `src/screens/conversation/composer.tsx` (the message box: Reply | Note, the drafts, "@" and "/" lists, the file chip,
+  paste and drop, the upload and send), `note-parts.tsx` (a note in the thread: a dashed, tinted bubble with the words
+  "Internal note" and a note icon, edit and delete for the author only; the `SuggestList` listbox), `notes-data.ts` (the reads and
+  writes: notes, mention mark, quick replies, upload), `notes-rules.ts` (pure: the "@" and "/" triggers, mentions still in the
+  text, notes and messages in one time order, quick-reply filter, the quick file check), `composer-tools.tsx` (attach and quick
+  reply buttons now work), `settings/inbox.tsx` (the Quick replies section of Inbox setup). Test: `notes-rules.test.ts` (the
+  logic only); browser specs `tests/inbox-notes.spec.ts` (3, written, run at the milestone close).
+- Privacy: note text, shortcuts and file names are React state and the screen; query keys hold ids only (`conversations`,
+  `notes`, the chat's id); nothing goes to an address, a title or browser storage. The file's bytes go to the same-origin API
+  only (no file name is sent), and no object address is made for the preview.
+- Accessibility and direction: the message box stays a text box; while "@" or "/" is open it names its list with `aria-controls`
+  and `aria-activedescendant` (arrow keys, Enter or Tab to pick, Escape to close). A note is marked by words and an icon, not
+  colour alone. Reply | Note is a radio-like toggle group (arrow keys). Every text has `dir="auto"`; logical properties and tokens
+  only.
+- Calm "not available yet" state: each route answers 503 below schema 115; notes, quick replies and uploads then say so in
+  plain words, never as an error.
+- Bundle cost: all JavaScript 756.51 to 756.90 kB gzip (limit 760). The new code cost about 7 kB; it is paid back by taking
+  seven small settings pages (stages, referrers, saved views, erasure review, held records, inactivity, sign-in policy) into the
+  one `small-pages.ts` chunk.
+- After the UI review: the note has its own tokens (`--color-note`, `--color-note-surface`, light and dark); a note is deleted
+  through `ConfirmDialog` (listed in DESIGN_SYSTEM §4 with "delete a quick reply"); the file chip shows in Reply only.
+- Used in: `src/screens/conversation/thread.tsx`, `src/screens/settings/inbox.tsx`

@@ -12,6 +12,7 @@
 //     in an export made afterwards, or in any log line (a bystander keeps hers, so the scans can see);
 //   * a second business sees nothing of it and counts nothing of it.
 // Not here: the browser script (apps/web), the screens, the proofs A1, A4 and A10 (run by proof-runner), ad results (Part B).
+
 import { randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -35,6 +36,7 @@ import {
 } from '../src/platform/inbound/index.ts';
 import { enqueueInboxProcessing } from '../src/platform/inbound/process.ts';
 import { createLogger } from '../src/platform/log/index.ts';
+import { setChatLeads } from '../src/platform/messaging/chat-leads.ts';
 import { createAccess } from '../src/platform/policy/index.ts';
 import type { Runtime } from '../src/platform/runtime/index.ts';
 import { InMemorySecretStore } from '../src/platform/secrets/index.ts';
@@ -222,6 +224,8 @@ let seq = 0;
 
 async function business(label: string): Promise<Business> {
   const made = await makeTenant(t.db, label, 'AE');
+  // "make leads from new WhatsApp chats" (on by default since M15-S7-4) off: this file is about something else
+  await t.db.withTenant(made.tenantId, (tx) => setChatLeads(tx, clock, false, null));
   const n = `${++seq}-${uuidv7()}`;
   const routeId = await t.db.withConnector(made.tenantId, (tx) =>
     connectRoute(tx, 'gallabox', `digest-e2e-${n}`),

@@ -503,31 +503,30 @@ describe('step 1: an admin connects WhatsApp over HTTP', () => {
     }
   });
 
-  it('the Location is mapped, the templates are read back and categorized by the admin, and the checklist is confirmed', async () => {
+  it("the Location is mapped, the templates are read back sendable with WhatsApp's category, and the checklist is confirmed", async () => {
     ok(await call(asA(), 'PUT', `${BASE}/locations/${A.locationIds[0]}`, { connection_id: connId }), 200);
     const before = ok(await call(asA(), 'GET', `${BASE}/connections/${connId}/templates`), 200);
     const byName = new Map<string, Json>(before.data.map((x: Json) => [x.name, x]));
     for (const n of ['appointment_reminder', 'spring_checkup_offer', 'visit_confirmation'])
       expect(byName.get(n), `template ${n} synced from the provider`).toBeDefined();
-    // a template the provider has but the admin has not categorized is not sendable yet
-    expect(byName.get('appointment_reminder')).toMatchObject({
-      sendable: false,
-      blocked_reason: 'awaiting_platform_category',
-    });
+    // M15-TPL (owner, 2027-01-01): the first read registers each template with the provider's real status and
+    // category, its platform category taken from WhatsApp's; an approved one is sendable at once, no admin step
     for (const [name, cat] of [
       ['appointment_reminder', 'transactional'],
       ['visit_confirmation', 'transactional'],
       ['spring_checkup_offer', 'marketing'],
     ] as const) {
-      const id = (byName.get(name) as Json).id as string;
-      tpl.set(name, id);
-      ok(
-        await call(asA(), 'POST', `${BASE}/templates/${id}/platform-category`, { platform_category: cat }),
-        200,
-      );
+      const x = byName.get(name) as Json;
+      tpl.set(name, x.id as string);
+      expect(x, name).toMatchObject({
+        sendable: true,
+        blocked_reason: null,
+        awaiting_platform_category: false,
+        platform_category: cat,
+        effective_category: cat,
+      });
     }
-    // the first read registers what the provider has as not sendable until the admin chooses; the next read (here: the
-    // provider's Template.Status event) brings the provider's real status and category
+    // the provider's Template.Status event keeps an approved template approved
     clock.advance(5 * MIN);
     expect(
       (

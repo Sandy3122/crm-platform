@@ -766,6 +766,126 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/platform/settings/media-links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set how long a media link lives and how many fetches it answers (live, no restart)
+         * @description M15-IX group B (PADR-111 point 3). The one-time link the messaging provider fetches a staff photo or file through. Owner only, with a reason; both values are written together and the next link minted uses them.
+         */
+        put: operations["opsSetMediaLinks"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/platform/settings/inbox-search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set the inbox search's message-text window and minimum length (live, no restart)
+         * @description Owner only, with a reason. The inbox search reads message text of the last `windowDays` days (1 to 730) and needs at least `minChars` characters (3 to 20); the next search uses the new values. Until an owner sets them: 180 days and 3.
+         */
+        put: operations["opsSetInboxSearch"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/platform/ai": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The platform-wide AI switch and the switch of each AI provider
+         * @description M15-IX group C (PADR-110 points 2 and 8). No setting is off: AI is off for every business until an owner turns the platform switch and a provider on. Each business still needs its own key and its own job switches.
+         */
+        get: operations["opsAiSwitches"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/platform/ai/switches/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Turn the platform-wide AI switch or one provider on or off (live, no restart)
+         * @description M15-IX group C (PADR-110 points 2 and 8). Owner only, with a reason. `platform` is the kill switch of every AI call of every business; a provider name switches that provider. The API applies a change at once, the workers within 30 seconds, so queued automatic replies stop within the minute.
+         */
+        put: operations["opsSetAiSwitch"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/platform/ai/auto-reply-limit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * The automatic replies' AI calls one business may make in a minute (live, no restart)
+         * @description M15-IX group C (PADR-110 point 10). Owner only, with a reason. Over the limit, a customer's chat goes to staff with the holding reply and no AI call. No console value: 30.
+         */
+        put: operations["opsSetAiAutoReplyLimit"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/platform/settings/unite-hosts/{environment}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set or clear the Unite API host of one environment (live, no restart)
+         * @description Owner only, with a reason. The value must be an https address on uniteuae.care, uniteemr.org or a subdomain of one, with no user, port, path, query or fragment; it is stored as its origin. An empty value clears it: the server setting is used again, then the built-in host (sandbox only). The API uses a change at once, the workers within a minute.
+         */
+        put: operations["opsSetUniteHost"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/platform/keys/{name}": {
         parameters: {
             query?: never;
@@ -2188,6 +2308,20 @@ export interface components {
             reason: string;
             ticket?: string;
         };
+        InboxSearchSettings: {
+            windowDays: number;
+            minChars: number;
+            defaultWindowDays: number;
+            defaultMinChars: number;
+            /** Format: date-time */
+            changedAt: string | null;
+        };
+        InboxSearchChange: {
+            windowDays: number;
+            minChars: number;
+            reason: string;
+            ticket?: string;
+        };
         PlatformKeyState: {
             name: string;
             set: boolean;
@@ -2197,8 +2331,79 @@ export interface components {
         };
         PlatformSettings: {
             signupDailyLimit: components["schemas"]["SignupLimit"];
+            inboxSearch?: components["schemas"]["InboxSearchSettings"];
             keys: components["schemas"]["PlatformKeyState"][];
             secretStore: boolean;
+            mediaLinks?: components["schemas"]["MediaLinks"];
+            uniteHosts: {
+                sandbox: components["schemas"]["UniteHost"];
+                production: components["schemas"]["UniteHost"];
+            };
+        };
+        /** @description The media link settings in force (no console value = the defaults) and when an owner last changed them. */
+        MediaLinks: {
+            minutes: number;
+            fetches: number;
+            defaultMinutes: number;
+            defaultFetches: number;
+            /** Format: date-time */
+            changedAt: string | null;
+        };
+        MediaLinksChange: {
+            minutes: number;
+            fetches: number;
+            reason: string;
+            ticket?: string;
+        };
+        /** @description The AI switches in force (no console value = off) and when an owner last changed each. */
+        AiSwitches: {
+            /** @description The automatic replies' AI calls one business may make in a minute (PADR-110 point 10). */
+            autoReplyPerMinute: {
+                value: number;
+                defaultValue: number;
+                min: number;
+                max: number;
+                /** Format: date-time */
+                changedAt: string | null;
+            };
+            platformEnabled: boolean;
+            /** Format: date-time */
+            platformChangedAt: string | null;
+            providers: {
+                /** @enum {string} */
+                provider: "anthropic" | "openai" | "gemini" | "openrouter";
+                enabled: boolean;
+                /** Format: date-time */
+                changedAt: string | null;
+            }[];
+        };
+        AiAutoReplyLimitChange: {
+            value: number;
+            reason: string;
+            ticket?: string;
+        };
+        AiSwitchChange: {
+            on: boolean;
+            reason: string;
+            ticket?: string;
+        };
+        /** @description The Unite API host in force (console, then server setting, then built in) and the values under it. */
+        UniteHost: {
+            /** @description The host in force; null when there is none (polls hold). */
+            value: string | null;
+            /** @enum {string} */
+            source: "console" | "server" | "built_in" | "none";
+            consoleValue: string | null;
+            serverValue: string | null;
+            builtInValue: string | null;
+            /** Format: date-time */
+            changedAt: string | null;
+        };
+        UniteHostChange: {
+            /** @description An https origin on a Unite domain; empty clears the console value. */
+            value: string;
+            reason: string;
+            ticket?: string;
         };
         PlatformKeyChange: {
             value: string;
@@ -4054,6 +4259,200 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SignupLimit"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    opsSetMediaLinks: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MediaLinksChange"];
+            };
+        };
+        responses: {
+            /** @description The values in force. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MediaLinks"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    opsSetInboxSearch: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InboxSearchChange"];
+            };
+        };
+        responses: {
+            /** @description The values in force. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboxSearchSettings"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    opsAiSwitches: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The switches in force. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiSwitches"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    opsSetAiSwitch: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path: {
+                name: "platform" | "anthropic" | "openai" | "gemini" | "openrouter";
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AiSwitchChange"];
+            };
+        };
+        responses: {
+            /** @description The switches in force. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiSwitches"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    opsSetAiAutoReplyLimit: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AiAutoReplyLimitChange"];
+            };
+        };
+        responses: {
+            /** @description The switches and the limit in force. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiSwitches"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    opsSetUniteHost: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path: {
+                environment: "sandbox" | "production";
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UniteHostChange"];
+            };
+        };
+        responses: {
+            /** @description The host in force for this environment and where it comes from. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UniteHost"];
                 };
             };
             401: components["responses"]["Problem"];

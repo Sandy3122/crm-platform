@@ -48,7 +48,7 @@ variable "logs_kms_key_arn" {
 }
 
 variable "multi_az" {
-  description = "A standby in a second zone. Always true in production; in nonproduction only for the drill."
+  description = "A standby in a second zone. Always true in production unless single_zone_accepted (the starter, PADR-104); in nonproduction only for the drill."
   type        = bool
 }
 
@@ -96,4 +96,10 @@ variable "maintenance_window" {
   description = "Weekly maintenance, UTC. Saturday 21:15 is Sunday 02:45 in India."
   type        = string
   default     = "sat:21:15-sat:22:15"
+}
+
+variable "single_zone_accepted" {
+  description = "Production in one zone, on the owner's recorded decision only (PADR-104: the starter for one business). Default false."
+  type        = bool
+  default     = false
 }

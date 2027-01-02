@@ -1263,6 +1263,176 @@ paths:
         '409': { $ref: '#/components/responses/Problem' }
         '422': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
+  /platform/settings/media-links:
+    put:
+      operationId: opsSetMediaLinks
+      tags: [Platform settings]
+      summary: Set how long a media link lives and how many fetches it answers (live, no restart)
+      description: >
+        M15-IX group B (PADR-111 point 3). The one-time link the messaging provider fetches a staff photo or file through.
+        Owner only, with a reason; both values are written together and the next link minted uses them.
+      x-ops-action: settings.change
+      parameters:
+        - $ref: '#/components/parameters/Csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MediaLinksChange' }
+      responses:
+        '200':
+          description: The values in force.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MediaLinks' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /platform/settings/inbox-search:
+    put:
+      operationId: opsSetInboxSearch
+      tags: [Platform settings]
+      summary: Set the inbox search's message-text window and minimum length (live, no restart)
+      description: >
+        Owner only, with a reason. The inbox search reads message text of the last `windowDays` days (1 to 730) and needs at
+        least `minChars` characters (3 to 20); the next search uses the new values. Until an owner sets them: 180 days and 3.
+      x-ops-action: settings.change
+      parameters:
+        - $ref: '#/components/parameters/Csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InboxSearchChange' }
+      responses:
+        '200':
+          description: The values in force.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InboxSearchSettings' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /platform/ai:
+    get:
+      operationId: opsAiSwitches
+      tags: [Platform settings]
+      summary: The platform-wide AI switch and the switch of each AI provider
+      description: >
+        M15-IX group C (PADR-110 points 2 and 8). No setting is off: AI is off for every business until an owner turns the
+        platform switch and a provider on. Each business still needs its own key and its own job switches.
+      x-ops-action: settings.read
+      responses:
+        '200':
+          description: The switches in force.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AiSwitches' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /platform/ai/switches/{name}:
+    put:
+      operationId: opsSetAiSwitch
+      tags: [Platform settings]
+      summary: Turn the platform-wide AI switch or one provider on or off (live, no restart)
+      description: >
+        M15-IX group C (PADR-110 points 2 and 8). Owner only, with a reason. `platform` is the kill switch of every AI call of
+        every business; a provider name switches that provider. The API applies a change at once, the workers within 30
+        seconds, so queued automatic replies stop within the minute.
+      x-ops-action: settings.change
+      parameters:
+        - $ref: '#/components/parameters/Csrf'
+        - name: name
+          in: path
+          required: true
+          schema: { type: string, enum: [platform, anthropic, openai, gemini, openrouter] }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AiSwitchChange' }
+      responses:
+        '200':
+          description: The switches in force.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AiSwitches' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /platform/ai/auto-reply-limit:
+    put:
+      operationId: opsSetAiAutoReplyLimit
+      tags: [Platform settings]
+      summary: The automatic replies' AI calls one business may make in a minute (live, no restart)
+      description: >
+        M15-IX group C (PADR-110 point 10). Owner only, with a reason. Over the limit, a customer's chat goes to staff with the
+        holding reply and no AI call. No console value: 30.
+      x-ops-action: settings.change
+      parameters:
+        - $ref: '#/components/parameters/Csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AiAutoReplyLimitChange' }
+      responses:
+        '200':
+          description: The switches and the limit in force.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AiSwitches' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /platform/settings/unite-hosts/{environment}:
+    put:
+      operationId: opsSetUniteHost
+      tags: [Platform settings]
+      summary: Set or clear the Unite API host of one environment (live, no restart)
+      description: >
+        Owner only, with a reason. The value must be an https address on uniteuae.care, uniteemr.org or a subdomain of one,
+        with no user, port, path, query or fragment; it is stored as its origin. An empty value clears it: the server setting
+        is used again, then the built-in host (sandbox only). The API uses a change at once, the workers within a minute.
+      x-ops-action: settings.change
+      parameters:
+        - $ref: '#/components/parameters/Csrf'
+        - name: environment
+          in: path
+          required: true
+          schema: { type: string, enum: [sandbox, production] }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UniteHostChange' }
+      responses:
+        '200':
+          description: The host in force for this environment and where it comes from.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UniteHost' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
   /platform/keys/{name}:
     put:
       operationId: opsSetPlatformKey
@@ -3460,6 +3630,25 @@ components:
         value: { type: integer, minimum: 0, maximum: 100000 }
         reason: { type: string }
         ticket: { type: string }
+    InboxSearchSettings:
+      type: object
+      required: [windowDays, minChars, defaultWindowDays, defaultMinChars, changedAt]
+      additionalProperties: false
+      properties:
+        windowDays: { type: integer }
+        minChars: { type: integer }
+        defaultWindowDays: { type: integer }
+        defaultMinChars: { type: integer }
+        changedAt: { type: [string, 'null'], format: date-time }
+    InboxSearchChange:
+      type: object
+      required: [windowDays, minChars, reason]
+      additionalProperties: false
+      properties:
+        windowDays: { type: integer, minimum: 1, maximum: 730 }
+        minChars: { type: integer, minimum: 3, maximum: 20 }
+        reason: { type: string }
+        ticket: { type: string }
     PlatformKeyState:
       type: object
       required: [name, set, changedAt, inDeployment]
@@ -3471,13 +3660,107 @@ components:
         inDeployment: { type: boolean }
     PlatformSettings:
       type: object
-      required: [signupDailyLimit, keys, secretStore]
+      required: [signupDailyLimit, keys, secretStore, uniteHosts]
       properties:
         signupDailyLimit: { $ref: '#/components/schemas/SignupLimit' }
+        inboxSearch: { $ref: '#/components/schemas/InboxSearchSettings' }
         keys:
           type: array
           items: { $ref: '#/components/schemas/PlatformKeyState' }
         secretStore: { type: boolean }
+        mediaLinks: { $ref: '#/components/schemas/MediaLinks' }
+        uniteHosts:
+          type: object
+          required: [sandbox, production]
+          additionalProperties: false
+          properties:
+            sandbox: { $ref: '#/components/schemas/UniteHost' }
+            production: { $ref: '#/components/schemas/UniteHost' }
+    MediaLinks:
+      type: object
+      description: The media link settings in force (no console value = the defaults) and when an owner last changed them.
+      required: [minutes, fetches, defaultMinutes, defaultFetches, changedAt]
+      additionalProperties: false
+      properties:
+        minutes: { type: integer }
+        fetches: { type: integer }
+        defaultMinutes: { type: integer }
+        defaultFetches: { type: integer }
+        changedAt: { type: [string, 'null'], format: date-time }
+    MediaLinksChange:
+      type: object
+      required: [minutes, fetches, reason]
+      additionalProperties: false
+      properties:
+        minutes: { type: integer, minimum: 5, maximum: 1440 }
+        fetches: { type: integer, minimum: 1, maximum: 100 }
+        reason: { type: string }
+        ticket: { type: string }
+    AiSwitches:
+      type: object
+      description: The AI switches in force (no console value = off) and when an owner last changed each.
+      required: [autoReplyPerMinute, platformEnabled, platformChangedAt, providers]
+      additionalProperties: false
+      properties:
+        autoReplyPerMinute:
+          type: object
+          description: The automatic replies' AI calls one business may make in a minute (PADR-110 point 10).
+          required: [value, defaultValue, min, max, changedAt]
+          additionalProperties: false
+          properties:
+            value: { type: integer }
+            defaultValue: { type: integer }
+            min: { type: integer }
+            max: { type: integer }
+            changedAt: { type: [string, 'null'], format: date-time }
+        platformEnabled: { type: boolean }
+        platformChangedAt: { type: [string, 'null'], format: date-time }
+        providers:
+          type: array
+          items:
+            type: object
+            required: [provider, enabled, changedAt]
+            additionalProperties: false
+            properties:
+              provider: { type: string, enum: [anthropic, openai, gemini, openrouter] }
+              enabled: { type: boolean }
+              changedAt: { type: [string, 'null'], format: date-time }
+    AiAutoReplyLimitChange:
+      type: object
+      required: [value, reason]
+      additionalProperties: false
+      properties:
+        value: { type: integer, minimum: 1, maximum: 10000 }
+        reason: { type: string }
+        ticket: { type: string }
+    AiSwitchChange:
+      type: object
+      required: [on, reason]
+      additionalProperties: false
+      properties:
+        on: { type: boolean }
+        reason: { type: string }
+        ticket: { type: string }
+    UniteHost:
+      type: object
+      description: The Unite API host in force (console, then server setting, then built in) and the values under it.
+      required: [value, source, consoleValue, serverValue, builtInValue, changedAt]
+      additionalProperties: false
+      properties:
+        value: { type: [string, 'null'], description: The host in force; null when there is none (polls hold). }
+        source: { type: string, enum: [console, server, built_in, none] }
+        consoleValue: { type: [string, 'null'] }
+        serverValue: { type: [string, 'null'] }
+        builtInValue: { type: [string, 'null'] }
+        changedAt: { type: [string, 'null'], format: date-time }
+    UniteHostChange:
+      type: object
+      required: [value, reason]
+      additionalProperties: false
+      properties:
+        value: { type: string, maxLength: 300, description: An https origin on a Unite domain; empty clears the console value. }
+        reason: { type: string }
+        ticket: { type: string }
     PlatformKeyChange:
       type: object
       required: [value, reason]

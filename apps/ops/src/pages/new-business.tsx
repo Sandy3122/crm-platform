@@ -18,7 +18,6 @@ import {
   currencies,
   type NewBusinessDraft,
   newBusinessBody,
-  timeZones,
 } from '@ops/lib/business-form';
 import { businessProblemWords, countryName, fieldErrorWord, planWord } from '@ops/lib/business-words';
 import { t } from '@ops/lib/t';
@@ -27,6 +26,7 @@ import { session } from '@ops/session/store';
 import { type FormEvent, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { FormErrorSummary, FormField } from '@/components/patterns/form-pattern';
+import { TimeZonePicker } from '@/components/patterns/time-zone-picker';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { SelectItem } from '@/components/ui/select';
@@ -59,7 +59,6 @@ export function NewBusinessPage() {
   useFocusFirstError(errors, tries, form);
   const navigate = useNavigate();
   useTitle(t('ops.newBusiness.title', 'New business'));
-  const zones = useMemo(timeZones, []);
   const money = useMemo(currencies, []);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: attempt is Try again
@@ -229,8 +228,7 @@ export function NewBusinessPage() {
               )}
             </div>
             <div data-field="timeZone">
-              <FormField
-                name="timeZone"
+              <TimeZonePicker
                 label={t('ops.newBusiness.timeZone', 'Time zone')}
                 description={t(
                   'ops.newBusiness.timeZone.help',
@@ -238,17 +236,10 @@ export function NewBusinessPage() {
                 )}
                 value={draft.timeZone}
                 onChange={(v) => set('timeZone', v)}
+                countryCode={draft.countryCode}
                 error={words('timeZone')}
                 isRequired
-                validationBehavior="aria"
-              >
-                <Input dir="ltr" list="ops-time-zones" autoComplete="off" spellCheck={false} />
-              </FormField>
-              <datalist id="ops-time-zones">
-                {zones.map((z) => (
-                  <option key={z} value={z} />
-                ))}
-              </datalist>
+              />
             </div>
             <div data-field="currency">
               <FormField

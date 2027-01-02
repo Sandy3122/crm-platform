@@ -52,8 +52,9 @@ let siteB: Awaited<ReturnType<JoinRig['site']>>;
 beforeAll(async () => {
   rig = await startJoinRig();
   pg = rig.pg;
-  A = await rig.tenant('Tap Join A', 'AE');
-  B = await rig.tenant('Tap Join B', 'IN');
+  // "make leads from new WhatsApp chats" off (on by default since M15-S7-4): this file is about the join and the fill
+  A = await rig.tenant('Tap Join A', 'AE', { chatLeads: false });
+  B = await rig.tenant('Tap Join B', 'IN', { chatLeads: false });
   // the same website domain in both businesses
   siteA = await rig.site(A, { origins: [ORIGIN_SHOP], name: 'Join Site A' });
   siteB = await rig.site(B, { origins: [ORIGIN_SHOP], name: 'Join Site B' });
@@ -184,7 +185,14 @@ describe('a tap, then a message with its code', () => {
     const b = await fingerprint(await chatMust(A, without));
     expect(a.visit).toBeDefined();
     expect(b.visit).toBeUndefined();
-    expect({ ...a, visit: undefined }).toEqual({ ...b, visit: undefined });
+    // M15-S7 decision 13: the join writes the used code on the chat's identifier row (`whatsapp_ref`); nothing else differs
+    expect(a.identifiers, 'the code join adds the identifier row with the code').toBe(1);
+    expect(b.identifiers).toBe(0);
+    expect({ ...a, visit: undefined, identifiers: undefined }).toEqual({
+      ...b,
+      visit: undefined,
+      identifiers: undefined,
+    });
     expect(await tapsOf(pg, A.tenantId, siteA.id), 'only the tap whose code arrived is used up').toBe(1);
     expect(other.code).toBeDefined();
   });

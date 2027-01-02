@@ -65,10 +65,10 @@ run "paths_go_to_the_right_program" {
 
   assert {
     condition = (
-      toset(one(aws_lb_listener_rule.api[0].condition).path_pattern[0].values) == toset(["/v1/*", "/webhooks/*"]) &&
+      toset(one(aws_lb_listener_rule.api[0].condition).path_pattern[0].values) == toset(["/v1/*", "/webhooks/*", "/ops-hooks/*"]) &&
       aws_lb_listener_rule.api[0].action[0].target_group_arn == aws_lb_target_group.this["api"].arn
     )
-    error_message = "/v1/* and /webhooks/* go to the API, and nothing else does by this rule."
+    error_message = "/v1/*, /webhooks/* and /ops-hooks/* go to the API, and nothing else does by this rule."
   }
   assert {
     condition = (

@@ -15,10 +15,51 @@ export interface PlatformKeyState {
   inDeployment: boolean;
 }
 
+export type UniteEnvironment = 'sandbox' | 'production';
+
+/** The Unite API host in force for one environment and where it comes from (M15-S2). */
+export interface UniteHost {
+  value: string | null;
+  source: 'console' | 'server' | 'built_in' | 'none';
+  consoleValue: string | null;
+  serverValue: string | null;
+  builtInValue: string | null;
+  changedAt: string | null;
+}
+
+/** The inbox search's message-text window and minimum length in force (M15-IX-5), read live by every search. */
+export interface InboxSearchSettings {
+  windowDays: number;
+  minChars: number;
+  defaultWindowDays: number;
+  defaultMinChars: number;
+  changedAt: string | null;
+}
+
+export type AiSwitchName = 'platform' | 'anthropic' | 'openai' | 'gemini' | 'openrouter';
+
+/** The platform-wide AI switch and the switch of each AI provider (M15-IX group C, PADR-110): off until an owner turns them on. */
+export interface AiSwitches {
+  /** the automatic replies' AI calls one business may make in a minute, read live by the workers */
+  autoReplyPerMinute: {
+    value: number;
+    defaultValue: number;
+    min: number;
+    max: number;
+    changedAt: string | null;
+  };
+  platformEnabled: boolean;
+  platformChangedAt: string | null;
+  providers: { provider: Exclude<AiSwitchName, 'platform'>; enabled: boolean; changedAt: string | null }[];
+}
+
 export interface PlatformSettings {
   signupDailyLimit: { value: number | null; deploymentValue: number; changedAt: string | null };
+  /** absent from an API older than M15-IX-5 */
+  inboxSearch?: InboxSearchSettings;
   keys: PlatformKeyState[];
   secretStore: boolean;
+  uniteHosts: Record<UniteEnvironment, UniteHost>;
 }
 
 export type JobMode = 'preview' | 'run';
@@ -51,6 +92,24 @@ export const platform = {
         ...why,
       },
     ),
+  setInboxSearch: (windowDays: number, minChars: number, why: Why) =>
+    ops.request<InboxSearchSettings>('PUT', '/platform/settings/inbox-search', {
+      windowDays,
+      minChars,
+      ...why,
+    }),
+  aiSwitches: () => ops.get<AiSwitches>('/platform/ai'),
+  setAiAutoReplyLimit: (value: number, why: Why) =>
+    ops.request<AiSwitches>('PUT', '/platform/ai/auto-reply-limit', { value, ...why }),
+  /** applied at once by the API and within 30 seconds by the workers, so queued automatic replies stop within the minute */
+  setAiSwitch: (name: AiSwitchName, on: boolean, why: Why) =>
+    ops.request<AiSwitches>('PUT', `/platform/ai/switches/${encodeURIComponent(name)}`, { on, ...why }),
+  /** an empty value clears the console value (the server setting, then the built-in host, is used again) */
+  setUniteHost: (environment: UniteEnvironment, value: string, why: Why) =>
+    ops.request<UniteHost>('PUT', `/platform/settings/unite-hosts/${encodeURIComponent(environment)}`, {
+      value,
+      ...why,
+    }),
   /** the answer never holds the value: set / not set and the date only */
   setKey: (name: string, value: string, why: Why) =>
     ops.request<{ name: string; set: true; changedAt: string }>(

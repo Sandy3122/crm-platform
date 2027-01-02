@@ -9,6 +9,7 @@
 //   * a moved and a restored business send nothing old
 //   * planted gclid, fbclid, click-to-WhatsApp id and visitor id are in no logger or console line, database server log, audit row,
 //     work item, change feed entry, webhook delivery or API error body
+
 import { execFileSync } from 'node:child_process';
 import { createHmac, randomBytes } from 'node:crypto';
 import type { Client } from 'pg';
@@ -41,6 +42,7 @@ import {
 import { enqueueInboxProcessing } from '../src/platform/inbound/process.ts';
 import { createGraphLeadAds } from '../src/platform/leadads/graph.ts';
 import { createLogger } from '../src/platform/log/index.ts';
+import { setChatLeads } from '../src/platform/messaging/chat-leads.ts';
 import { createAccess } from '../src/platform/policy/index.ts';
 import type { Runtime } from '../src/platform/runtime/index.ts';
 import { InMemorySecretStore, newSecretRef } from '../src/platform/secrets/index.ts';
@@ -497,6 +499,8 @@ beforeAll(async () => {
   base = `http://127.0.0.1:${await app.server.listen()}`;
 
   const made = await makeTenant(t.db, 'Meta paths', 'AE');
+  // "make leads from new WhatsApp chats" (on by default since M15-S7-4) off: this file is about something else
+  await t.db.withTenant(made.tenantId, (tx) => setChatLeads(tx, clock, false, null));
   const routeId = await t.db.withConnector(made.tenantId, (tx) =>
     connectRoute(tx, 'gallabox', `digest-meta-${uuidv7()}`),
   );

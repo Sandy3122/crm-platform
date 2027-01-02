@@ -94,6 +94,8 @@ const dealSchema = {
     lost_reason: { type: ['string', 'null'] },
     assignee_membership_id: { type: ['string', 'null'] },
     product_id: { type: ['string', 'null'] },
+    // M15-DEL3 (PADR-107): the name a won Deal keeps once its product was deleted (product_id is then null)
+    product_name: { type: ['string', 'null'] },
     custom_fields: { type: 'object', additionalProperties: true },
     version: { type: 'integer' },
     created_at: { type: 'string' },
@@ -239,6 +241,7 @@ export function registerDealRoutes(app: FastifyInstance, pipeline: Pipeline, dep
       lost_reason: r.lostReason,
       assignee_membership_id: r.assigneeMembershipId,
       product_id: r.productId,
+      product_name: r.productName,
       custom_fields: Object.fromEntries(
         Object.entries(projectCustomValues(defs, { grants, catalogue }, r.customValues)).map(([id, v]) => [
           byId.get(id) ?? id,

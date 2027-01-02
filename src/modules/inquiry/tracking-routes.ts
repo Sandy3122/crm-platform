@@ -23,6 +23,16 @@ import {
 } from '../../platform/fields/index.ts';
 import type { Pipeline, PipelineContext } from '../../platform/http/auth.ts';
 import { ProblemError } from '../../platform/http/problems.ts';
+import type { RateLimiter } from '../../platform/http/rate-limit.ts';
+import {
+  compileSiteIdPattern,
+  SITE_ID_PATTERN_MAX,
+  SITE_ID_SOURCES,
+  SITE_ID_TEXT_MAX,
+  type SiteIdSource,
+  siteIdsIn,
+  WHATSAPP_NUMBERS_MAX,
+} from '../../platform/inbound/site-id-pattern.ts';
 import {
   addWebsite,
   CONSENT_MODES,
@@ -33,6 +43,9 @@ import {
   WEBSITE_STATUSES,
   type WebsiteStatus,
   type WebsiteView,
+  type WebsiteWhatsappChange,
+  WHATSAPP_MODES,
+  type WhatsappMode,
 } from '../../platform/inbound/websites.ts';
 import type { WorkRegistry } from '../../platform/work/index.ts';
 import { visibleInquiryIds } from './commands.ts';
@@ -105,6 +118,7 @@ const MAP_MATCH = { type: 'string', enum: ['exact', 'starts_with'] } as const;
 const RULE_MATCH = { type: 'string', enum: ['present', 'exact', 'starts_with'] } as const;
 const CATEGORY = { type: 'string', enum: [...SOURCE_RULE_CATEGORIES] } as const;
 
+const siteIdPlaceSchema = obj({ source: S, name: S, pattern: S });
 const websiteSchema = obj({
   id: S,
   name: S,
@@ -116,8 +130,65 @@ const websiteSchema = obj({
   version: INT,
   created_at: S,
   updated_at: S,
+  whatsapp: obj({
+    mode: S,
+    numbers: { type: 'array', items: S },
+    site_id: { anyOf: [siteIdPlaceSchema, { type: 'null' }] },
+  }),
+  last_whatsapp_click_at: NULL_S,
+  last_whatsapp_match_at: NULL_S,
+  last_whatsapp_refused_at: NULL_S,
+  pattern_warnings: { type: 'array', items: S },
 });
+/** M15-S7 (PADR-105): the WhatsApp part of a website body; the pattern itself is checked in websites.ts */
+const WHATSAPP_BODY = {
+  type: 'object',
+  minProperties: 1,
+  additionalProperties: NOTHING,
+  properties: {
+    mode: { type: 'string', enum: [...WHATSAPP_MODES] },
+    numbers: {
+      type: 'array',
+      maxItems: WHATSAPP_NUMBERS_MAX,
+      uniqueItems: true,
+      items: { type: 'string', pattern: '^[1-9][0-9]{6,14}$' },
+    },
+    site_id: {
+      anyOf: [
+        {
+          type: 'object',
+          required: ['source', 'name', 'pattern'],
+          additionalProperties: NOTHING,
+          properties: {
+            source: { type: 'string', enum: [...SITE_ID_SOURCES] },
+            name: { type: 'string', minLength: 1, maxLength: 100 },
+            pattern: { type: 'string', minLength: 1, maxLength: SITE_ID_PATTERN_MAX },
+          },
+        },
+        { type: 'null' },
+      ],
+    },
+  },
+} as const;
+/** `warnings` is left out when the pattern is refused or has nothing to warn about (the contract does not require it) */
+const patternCheckSchema = {
+  type: 'object',
+  required: ['valid', 'problem', 'found'],
+  properties: {
+    valid: BOOL,
+    problem: NULL_S,
+    found: { type: 'array', items: S },
+    warnings: { type: 'array', items: S },
+  },
+} as const;
 const writtenSchema = obj({ id: S, version: INT, warnings: WARNINGS });
+/** a website's write answer: also the warnings of its saved pattern (review L6) */
+const websiteWrittenSchema = obj({
+  id: S,
+  version: INT,
+  warnings: WARNINGS,
+  pattern_warnings: { type: 'array', items: S },
+});
 const valueWrittenSchema = obj({ name: S, version: INT, warnings: WARNINGS });
 const urlValueSchema = obj({
   name: S,
@@ -193,6 +264,16 @@ const patchBody = (properties: Record<string, object>) =>
 
 // ---- presenters ----------------------------------------------------------------------------------------------------------
 
+/**
+ * Review L6 (audit L1): what is weak about the website's saved pattern (`short_ids`, `digits_only`): warnings, never a refusal.
+ * Empty when the website has no pattern (or one stored by an older check that no longer compiles).
+ */
+const patternWarningsOf = (w: WebsiteView): string[] => {
+  if (!w.whatsapp.siteId) return [];
+  const c = compileSiteIdPattern(w.whatsapp.siteId.pattern);
+  return c.ok ? [...c.compiled.warnings] : [];
+};
+
 const presentWebsite = (w: WebsiteView) => ({
   id: w.id,
   name: w.name,
@@ -204,6 +285,17 @@ const presentWebsite = (w: WebsiteView) => ({
   version: w.version,
   created_at: w.createdAt.toISOString(),
   updated_at: w.updatedAt.toISOString(),
+  whatsapp: {
+    mode: w.whatsapp.mode,
+    numbers: [...w.whatsapp.numbers],
+    site_id: w.whatsapp.siteId
+      ? { source: w.whatsapp.siteId.source, name: w.whatsapp.siteId.name, pattern: w.whatsapp.siteId.pattern }
+      : null,
+  },
+  last_whatsapp_click_at: w.lastWhatsappClickAt ? w.lastWhatsappClickAt.toISOString() : null,
+  last_whatsapp_match_at: w.lastWhatsappMatchAt ? w.lastWhatsappMatchAt.toISOString() : null,
+  last_whatsapp_refused_at: w.lastWhatsappRefusedAt ? w.lastWhatsappRefusedAt.toISOString() : null,
+  pattern_warnings: patternWarningsOf(w),
 });
 /** `position` is the rank among the records the caller sees (0, 1, 2 ...): a hidden one leaves no gap */
 const presentMap = (m: UrlValueMapRecord, position: number, warnings: TrackingWarning[]) => ({
@@ -247,14 +339,31 @@ export interface TrackingRouteDeps {
   clock: Clock;
   /** M16-03b part 2: where the fill of older leads is enqueued */
   registry: WorkRegistry;
+  /** M15-S7: the server's one rate limiter, for the pattern test box (thirty a minute per person) */
+  limiter?: RateLimiter;
 }
 
+type WhatsappBody = {
+  mode?: WhatsappMode;
+  numbers?: string[];
+  site_id?: { source: SiteIdSource; name: string; pattern: string } | null;
+};
 type WebsiteBody = {
   name?: string;
   allowed_origins?: string[];
   consent_mode?: ConsentMode;
   status?: WebsiteStatus;
+  whatsapp?: WhatsappBody;
 };
+/** The body's WhatsApp part as a change (what is left out stays). */
+const whatsappChange = (b: WhatsappBody | undefined): WebsiteWhatsappChange | undefined =>
+  b === undefined
+    ? undefined
+    : {
+        ...(b.mode !== undefined ? { mode: b.mode } : {}),
+        ...(b.numbers !== undefined ? { numbers: b.numbers } : {}),
+        ...(b.site_id !== undefined ? { siteId: b.site_id } : {}),
+      };
 type MapBody = {
   url_name?: string;
   field_id?: string;
@@ -380,9 +489,10 @@ export function registerTrackingRoutes(
             name: WEBSITE_NAME,
             allowed_origins: ORIGINS,
             consent_mode: { type: 'string', enum: [...CONSENT_MODES] },
+            whatsapp: WHATSAPP_BODY,
           },
         },
-        response: { 201: writtenSchema },
+        response: { 201: websiteWrittenSchema },
       },
     },
     async (req, reply) => {
@@ -393,8 +503,12 @@ export function registerTrackingRoutes(
           name: b.name as string,
           allowedOrigins: b.allowed_origins as string[],
           ...(b.consent_mode ? { consentMode: b.consent_mode } : {}),
+          ...(b.whatsapp ? { whatsapp: whatsappChange(b.whatsapp) } : {}),
         });
-        return { status: 201, body: { id: w.id, version: w.version, warnings: [] } };
+        return {
+          status: 201,
+          body: { id: w.id, version: w.version, warnings: [], pattern_warnings: patternWarningsOf(w) },
+        };
       });
       reply.header('location', `${BASE}/websites/${r.body.id}`);
       return send(reply, r);
@@ -412,8 +526,9 @@ export function registerTrackingRoutes(
           allowed_origins: ORIGINS,
           consent_mode: { type: 'string', enum: [...CONSENT_MODES] },
           status: { type: 'string', enum: [...WEBSITE_STATUSES] },
+          whatsapp: WHATSAPP_BODY,
         }),
-        response: { 200: writtenSchema },
+        response: { 200: websiteWrittenSchema },
       },
     },
     async (req, reply) => {
@@ -428,12 +543,53 @@ export function registerTrackingRoutes(
           allowedOrigins: b.allowed_origins ?? cur.allowedOrigins,
           consentMode: b.consent_mode ?? cur.consentMode,
           status: b.status ?? cur.status,
+          ...(b.whatsapp ? { whatsapp: whatsappChange(b.whatsapp) } : {}),
           expectedVersion,
         });
-        return { status: 200, body: { id: w.id, version: w.version, warnings: [] } };
+        return {
+          status: 200,
+          body: { id: w.id, version: w.version, warnings: [], pattern_warnings: patternWarningsOf(w) },
+        };
       });
       return send(reply, r);
     },
+  );
+
+  /**
+   * M15-S7 (PADR-105): the test box of the setup page. Says whether a pattern is in the safe language, and which ids it finds
+   * in a sample message in the order the inbox tries them. Stores, audits and logs nothing (the sample may hold a real id).
+   */
+  app.post<{ Body: { pattern?: string; sample?: string } }>(
+    `${BASE}/websites/pattern-check`,
+    {
+      attachValidation: true,
+      schema: {
+        body: {
+          type: 'object',
+          required: ['pattern'],
+          additionalProperties: NOTHING,
+          properties: {
+            pattern: { type: 'string', maxLength: 500 },
+            sample: { type: 'string', maxLength: SITE_ID_TEXT_MAX },
+          },
+        },
+        response: { 200: patternCheckSchema },
+      },
+    },
+    async (req, reply) =>
+      read(req, reply, async (p) => {
+        await manager(req, p);
+        deps.limiter?.patternCheck(p.principal.tenantId, p.principal.id);
+        const c = compileSiteIdPattern(req.body.pattern ?? '');
+        if (!c.ok) return { valid: false, problem: c.problem, found: [] };
+        return {
+          valid: true,
+          problem: null,
+          found: req.body.sample === undefined ? [] : siteIdsIn(c.compiled, req.body.sample),
+          // review L6: a weak pattern is allowed with a warning
+          ...(c.compiled.warnings.length > 0 ? { warnings: [...c.compiled.warnings] } : {}),
+        };
+      }),
   );
 
   // ---- URL values and names seen ------------------------------------------------------------------------------------------

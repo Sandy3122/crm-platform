@@ -289,10 +289,10 @@ describe('the contract', () => {
     ).toBe('platform');
   });
 
-  it('no new Problem code: the Problem.code enum is unchanged by this task', () => {
+  it('the Problem codes: the suite pins 72 (a 73rd trips the oasdiff gate in GitHub CI and needs the owner); the five of PADR-107 are in the service and the contract', () => {
     // 64 codes (M10-02 added operator_access_not_open and operator_access_conflict; M10-04 added second_factor_required; M10-05 added invalid_client, key_overlap_active, invalid_jwk):
     // a 62nd would trip the oasdiff gate in GitHub CI and needs the owner
-    expect(Object.keys(PROBLEMS)).toHaveLength(67); // M11-09 added tenant_maintenance (owner instruction 2026-12-22); M17-16/17 operator_read_only; M17-12/14 payment_refused
+    expect(Object.keys(PROBLEMS)).toHaveLength(72); // M15-DEL1 in_use, target_invalid, last_location, built_in, too_many_to_move; M11-09 added tenant_maintenance (owner instruction 2026-12-22); M17-16/17 operator_read_only; M17-12/14 payment_refused
     for (const code of [
       'forbidden',
       'not_found',
@@ -301,6 +301,27 @@ describe('the contract', () => {
       'bad_request',
     ] as const)
       expect(PROBLEMS[code], code).toBeDefined();
+    // PADR-107 (M15-DEL1): five codes, each with the status the contract promises; the contract lists every code the
+    // service can answer with, no more and no fewer (a code only in one of the two is a gap)
+    const published = (
+      spec.components.schemas.Problem as unknown as {
+        properties: { code: { 'x-extensible-enum': string[] } };
+      }
+    ).properties.code['x-extensible-enum'];
+    expect([...published].sort()).toEqual(Object.keys(PROBLEMS).sort());
+    const added = {
+      in_use: 409,
+      target_invalid: 422,
+      last_location: 409,
+      built_in: 409,
+      too_many_to_move: 409,
+    } as const;
+    for (const [code, status] of Object.entries(added)) {
+      expect(PROBLEMS[code as keyof typeof added]?.status, code).toBe(status);
+      expect(published, code).toContain(code);
+    }
+    // the check can fail: a code the service has and the contract lacks would show here
+    expect(published).not.toContain('not_a_problem_code');
   });
 
   it('answers match the contract schemas (list, create, change)', async () => {

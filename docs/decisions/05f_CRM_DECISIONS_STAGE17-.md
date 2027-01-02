@@ -4721,3 +4721,996 @@ Code: `src/platform/policy/grants.ts` 1-15, 130-192; `src/platform/policy/fields
 
 ### Classification
 Build for launch: built on the M17 branch before release/M17.
+
+## 54. PADR-104 — The starter: Magnum's own first use runs on one server in one AWS account and one region, with the same images, roles and code as the full design; each part moves to PADR-055 D on a measured trigger (AMENDMENT of PADR-055 A, D, F and G, PADR-058 A, B and E, and `05e` §4 row 041 and §5)
+
+Status: AMENDMENT, **ACCEPTED in substance** by the owner on 2026-12-30. The owner chose the lean start for the internal stage in chat. When Mumbai had no t4g.small or t4g.medium capacity in any zone that day, the owner chose the server too (multiple choice, "m6g.medium, $18.50 (Recommended)"). Wording written by the decision recorder on 2026-12-30 and not shown to the owner; on the owner-decision list (`docs/status/STAGE17.md`, item 159). Built and applied in M15-S1 (`infra/envs/starter`, branch `m15-starter-infra`). Holds only for the starter: PADR-055, PADR-058 and PADR-060 stay the full design and govern every step out of it. Refines PADR-050 (static egress address) and PADR-070 §1 (same origin). Nothing under `src/` changes.
+
+### Exact text that changes
+Each accepted text is quoted here and is not edited. "For the starter" means the environment in `infra/envs/starter` until the trigger named in Decision 6 moves that part.
+- PADR-055 A (Part 2 line 285), "Backend API: at least 2 copies across availability zones": for the starter, one copy on one server (`CRM_API_COPIES=1`). Trigger 3.
+- PADR-055 D, Target A (Part 2 lines 311-317; `05e` §2.5; Part 2 line 756):
+  - "ECS on Fargate in private subnets across 3 availability zones; Application Load Balancer" becomes, for the starter, "ECS on one EC2 server in a public subnet (ports 80 and 443 only), HTTPS ended on that server by the `edge` container (Caddy, Let's Encrypt) with the same routing as the load balancer". TLS still ends in Mumbai. No global edge, as before.
+  - "AWS WAF on the ALB from launch": none in the starter. Trigger 4.
+  - "RDS for PostgreSQL 18, Multi-AZ DB instance … Launch size db.t4g.medium": for the starter, one zone, db.t4g.micro. Triggers 1 and 5.
+  - "Cross-Region automated backup replication to ap-south-2 from day one": none in the starter. Trigger 1.
+  - "Secrets Manager (replicated to ap-south-2), KMS (multi-Region key …) … ECR with replication": for the starter, no replicas, one customer key in ap-south-1.
+  - "one NAT gateway with a static Elastic IP (gives the PADR-050 static egress IP)": no NAT. The server's Elastic IP is the static address, in and out.
+  - "Accounts: production, non-production and backup" (as amended at Part 2 line 756): one account for the starter, an AWS "project" account whose AWS-managed policies allow one Region.
+- PADR-055 F (Part 2 lines 339-340):
+  - "Deploys: rolling, with at least 2 API copies": for the starter, each program stops and then starts again, a pause of about 10 to 30 seconds. Expand/contract migrations and rollback by the previous image stay.
+  - "Rate limiting: per-IP at the edge (AWS WAF rate rule …)": none at the edge in the starter. The API's per-tenant and per-client limits (PADR-022) and the sign-in attempt limits stay.
+- PADR-055 G and PADR-058 A (Part 2 lines 347-348 and 609-613): the starter has the targets in Decision 5, not the "≤ 5 minutes" zone row, the Hyderabad row or the account-compromise row.
+- PADR-058 B (Part 2 lines 620-622), the separate backup account with Vault Lock in Hyderabad and the daily AWS Backup copy: none in the starter. Trigger 1.
+- PADR-058 E (Part 2 lines 641-642), the quarterly zone failover drill and the twice-yearly Hyderabad drill: for the starter, a quarterly point-in-time restore of the database to a separate instance in another zone. The Hyderabad drill waits for trigger 1.
+- `05e` §4 row 041 (line 119), "KMS and Secrets Manager in ap-south-1, replicated to ap-south-2 … AWS-managed keys at launch": for the starter, one customer-managed key in ap-south-1 with rotation on, and no replicas.
+- `05e` §5, PADR-060 (line 132), "ap-south-2 (Hyderabad) recovery": for the starter, no recovery copy yet. The footprint rule (line 133) still holds: everything stays in ap-south-1.
+- `AGENTS.md` line 10, "recovery in Hyderabad (ap-south-2)", reads with "(after PADR-104 trigger 1; the starter has no recovery copy)". Lines 27-28: the next number becomes **PADR-105**.
+- Repository text brought in line in the same branch: `infra/README.md` (the starter's server is `m6g.medium`, `t4g.small` when AWS has room) and `infra/modules/database/variables.tf` ("Always true in production unless `single_zone_accepted` (PADR-104)").
+- Unchanged:
+  - PADR-003/019/020 and every isolation rule;
+  - PADR-024/060 footprint;
+  - PADR-025 expand/contract;
+  - PADR-049 pools (one worker process for pools a-d, as in `infra/modules/services`);
+  - PADR-050 egress filter in the application;
+  - PADR-058 C (35 days);
+  - PADR-070 (same origin, no third-party requests);
+  - PADR-094 (staff mail over SMTP through SES);
+  - the images, task definitions, roles and secret handling of `infra/modules/services`.
+
+### Conflicts checked (2026-12-30)
+- **PADR-055 A, D, F, G; PADR-058 A, B, E; `05e` row 041; PADR-060 recovery:** in conflict for the starter, changed above.
+- **The database module's production rule** (`infra/modules/database/main.tf`): it refuses production without Multi-AZ unless `single_zone_accepted`. This record is the owner decision that flag asks for (`infra/envs/starter/data.tf`). Only the starter sets it.
+- **PADR-024 / PADR-060 footprint:** no conflict. Database, backups, files, logs, images and the server are all in ap-south-1. The only outside requests are Let's Encrypt (certificates; no customer data) and the alarm e-mails. The Route 53 zone is a global DNS service, as in the full design.
+- **PADR-055 D "no global edge in front of the API":** no conflict. Cloudflare Pages / Vercel for the web app were rejected (Alternatives).
+- **PADR-070 §1 and §8 (same origin, every request to the app's own origin):** no conflict. The web app is still its own static deployment unit (the `web` container, nginx), served on the API's origin by the edge, as the load balancer's path routing does in the full design.
+- **PADR-050 static egress:** kept. The server's Elastic IP replaces the NAT's.
+- **PADR-059 paging:** reduced to e-mail alarms (Decision 4). Route 53 health checks were not used: their metrics exist only in US East (N. Virginia), and the account allows us-east-1 only for a fixed list of AWS-defined actions.
+- **§51 point 7 (`/ops-hooks/razorpay`, `/ops-hooks/stripe` on the public API address):** found unmet by both edges while recording (they sent only `/v1/*`, `/webhooks/*` and `GET /oauth/google/callback` to the API). Fixed in the same branch: the Caddyfile and `infra/modules/edge` (`api_paths`, with its test) now send `/ops-hooks/*` to the API.
+
+### Decision
+1. **What runs.**
+   - The account and place: one AWS account, Region ap-south-1 only.
+   - The server: ECS on one EC2 server, `m6g.medium` (ARM Graviton, 1 vCPU, 4 GiB, plus 2 GiB swap). The owner chose it on 2026-12-30 because no Mumbai zone had t4g.small or t4g.medium capacity; t4g.small (about $8 a month) stays the cheaper target when AWS has room.
+   - The programs: four services with one copy each, `edge`, `api`, `worker` (pools a-d in one process) and `web`, on the bridge network with fixed host ports. `migrate`, `ops` and `bootstrap` are started by a person only.
+   - Images by digest only, from immutable ECR repositories, scanned before every push (no fixable high or critical finding).
+2. **Same programs, same rights as the full design.**
+   - Every task has its own execution role (its image, its log, its secrets) and its own task role, with the statements of `infra/modules/services`. The API and the worker never get the owner's or the identity remover's password (`infra/envs/starter/tests/environment.tftest.hcl`).
+   - Root filesystems are read-only, all Linux capabilities are dropped and privileged containers are off.
+   - The server's own role is only an ECS host, Session Manager, and a heartbeat metric in one namespace. IMDSv2 is required with hop limit 1, so a container cannot read the server's role.
+   - No SSH and no open port but 80 (Let's Encrypt check and redirect only) and 443. People reach the server and the database tunnel through Session Manager with an AWS sign-in.
+3. **The edge.**
+   - Caddy (`tools/images/edge.Dockerfile`, `tools/images/Caddyfile`) gets certificates from Let's Encrypt for the CRM name and the console name. The certificates live on the server's disk (`/var/lib/crm-caddy`), and a CAA record allows only Let's Encrypt.
+   - Routing is that of the full design's load balancer: `/v1/*`, `/webhooks/*`, `/ops-hooks/*` and `GET /oauth/google/callback` go to the API; everything else goes to the web app; `/livez` and `/readyz` answer 404 from outside. No access log, and Caddy's own error log keeps neither the address with its query string nor headers nor client addresses (a sign-in code can stand in a query string).
+   - The operator console (M17) is on its own host name (`CRM_OPS_HOST`). `/ops/v1/*` goes to the API; the console's files are served by the edge with their own strict headers.
+   - HTTP/1.1 and HTTP/2 only (UDP 443 is closed).
+4. **Database, keys, watching.**
+   - RDS for PostgreSQL 18, `db.t4g.micro`, one zone (`multi_az = false`, `single_zone_accepted = true`). Encrypted with our key; no public address; reachable only from the server's security group; no route out.
+   - 35 days of automated backups. Deletion protection, a final snapshot, forced TLS (`rds.force_ssl`), and logs with no statement text or values.
+   - The master password is made, stored and rotated by RDS; the programs never use the master user, and its login raises an alarm.
+   - One customer-managed KMS key, with rotation, for the database, its snapshots, secrets, files, images, logs and the alarm topic. It can be used only through those services.
+   - No NAT, ALB, WAF, backup account or cross-Region copy.
+   - Alarms go by e-mail: the server's hardware check (AWS recovers it) and system check (reboot); server CPU; database CPU, credits, memory and disk; a master-user login; a per-minute heartbeat from the server (API ready and the page over HTTPS), where a missing beat counts as a failure.
+5. **Recovery targets of the starter** (none of them measured yet; first measured in the first drill):
+
+   | Failure | Response | Data lost | Back in |
+   |---|---|---|---|
+   | Server hardware fault | EC2 automatic recovery (same disk, same address) | none (data is in RDS and S3) | minutes |
+   | Server lost, or its zone down | new server in another zone (`server_zone`); certificates fetched again | none | about an hour (target) |
+   | Database's zone down | point-in-time restore to another zone; point `CRM_DB_HOST` at it; apply | about 5 minutes | hours |
+   | A mistake damages one business's data | PADR-021 single-tenant restore from point-in-time backups | any point in 35 days | hours |
+   | Region lost, or account compromised and backups deleted | **no recovery path**: no copy outside this account and region | possibly everything | not defined |
+
+6. **Triggers that move each part to the full design.** They are measured continuously and reviewed monthly with PADR-055 E. Each is the owner's step; the code needs no change.
+   1. **Data → Multi-AZ, cross-Region backup copy to Hyderabad, backup account with its vault (PADR-055 D, PADR-058 B).** The first of: a second business keeps real data in the CRM; any business signs a paid contract; personal data of customers of any business other than Magnum enters; one outage of the CRM lasts longer than 4 hours. Done before that business's first real record. Multi-AZ is one value (`multi_az = true`). The Hyderabad copies need an account that allows ap-south-2 (Future Migration Path).
+   2. **Server size.** The alarm `server-cpu` (average above 70% for an hour) fires twice in a week, or swap use stays above 512 MiB for 15 minutes, or a task is stopped for lack of memory. Then the next size (`m6g.large`); if that also reaches a trigger, Fargate behind an ALB. Swap use is not reported yet: the heartbeat script should report it.
+   3. **Deploys without a pause.** Any business or contract needs them, or more than two deploys a week fall inside a business's working hours. Then two API copies, Fargate behind an ALB, rolling deploys (PADR-055 F).
+   4. **WAF.** Before self-serve sign-up opens (`CRM_SIGNUP_DAILY_CAP` above 0), before an outside party gets a public-API client, or on measured attack traffic. Then AWS WAF with the managed core rules and a per-IP rate rule, on the trigger 3 load balancer.
+   5. **Database size.** PADR-055 E's database triggers, unchanged; the alarms `database-cpu`, `database-credits`, `database-memory` and `database-disk` watch them. Next class: db.t4g.small, then db.t4g.medium.
+
+### Five layers
+- Core platform capability: none changes. The images, the one-path helpers, row-level security and the code under `src/` are unchanged.
+- Tenant configuration, domain logic, reusable platform capability, vertical module: none touched.
+- Where the choices live: deployment values in Terraform (`instance_type`, `database_instance_class`, `multi_az`, `single_zone_accepted`, `server_zone`, `image_digests`), never tenant settings.
+- Not dynamic on purpose: the edge's routing table is code (`Caddyfile`), kept equal to the load balancer's rules.
+
+### Problem/Context
+Magnum, the owner's own business, uses the CRM first; other businesses come later. The full design (PADR-055 D) costs about $220 or more a month per environment for its fixed parts. Its zone and region protections guard businesses and data that are not there yet.
+
+The account the owner chose is an AWS "project" whose AWS-managed policies allow one Region. So the Hyderabad copies of PADR-055 D and PADR-058 B cannot be made in it.
+
+On 2026-12-30 Mumbai had no t4g.small or t4g.medium capacity in any zone. The owner chose m6g.medium.
+
+### Alternatives
+- **The full PADR-055 D now.** Strongest case: no second move later, zone and region loss covered from day one, every proof of list (b) can run. Not chosen: about four times the cost for one business's own data, and its Hyderabad part cannot be built in this account.
+- **Fargate behind an ALB in one account and one Region, without NAT, WAF or Hyderabad.** Strongest case: the same compute as the full design, rolling deploys, no server to patch. Not chosen: the ALB and two copies add a fixed monthly cost and buy little before trigger 3. It stays the next step.
+- **Fargate tasks with public addresses and no load balancer.** Strongest case: no server. Not chosen: a task's address changes on every start, so there is no fixed address for DNS or for platforms' allow-lists (PADR-050), and certificates would have no place to stay.
+- **A plain VM with Docker Compose, or Lightsail.** Strongest case: the simplest to run. Not chosen: every container would share the server's role, and the per-task roles, secrets injection and task definitions would differ from the full design. The step to Fargate would then change what the programs are, not only where they run.
+- **The web app on Cloudflare Pages or Vercel.** Strongest case: free static hosting and a global CDN, which PADR-055 D allows for static files. Not chosen: a split origin needs CORS and code changes, and breaks PADR-070 §8's same-origin request test. Putting the API behind such an edge conflicts with PADR-055 D and PADR-024. Vercel's Hobby plan allows only personal or non-commercial use.
+- **t4g.small (about $8 a month).** Strongest case: cheapest. Not chosen that day: no capacity in any Mumbai zone. It stays the target when AWS has room and memory allows.
+- **A server in Hyderabad.** Asked by the owner when Mumbai had no capacity. Not possible: the account allows Mumbai only, and the server must sit next to the database, which has no public address.
+- **Hyderabad copies from a second, standard AWS account now.** Strongest case: closes the region-loss risk. Not chosen now: a second account to set up and pay for, and whether a project account can send copies to it is untested.
+
+### Reason
+The cheapest set-up that keeps every rule about data and rights: same images, task definitions, per-task roles, secrets, migrations and isolation, with data only in ap-south-1. Each missing part is one value or one module away, and is moved by a trigger the owner can measure.
+
+### Trade-offs
+- One server and one zone: availability is lower than the full design's.
+- A pause of 10 to 30 seconds on every deploy.
+- No edge rate limit or WAF.
+- Certificates to keep on a disk.
+- One key for everything: one key policy guards all data.
+- A second move later (to Fargate, ALB and Multi-AZ) that must be planned and rehearsed.
+
+### Risks
+1. **One server and one zone.** A zone outage stops the CRM. The database comes back by a point-in-time restore into another zone (about 5 minutes of data lost, hours to restore) and the server by a new one in another zone. Neither has been rehearsed. Trigger 1 and the quarterly drill.
+2. **No copy outside Mumbai or outside this account.** Losing the Region, or a compromised account that removes deletion protection and deletes the backups, loses the CRM's data. This is the largest risk of the starter. Trigger 1.
+3. **Every deploy pauses the CRM** for 10 to 30 seconds (one copy, fixed ports). A failing version rolls back by itself (circuit breaker). Webhooks that arrive in the pause are retried by their senders; nothing in the queue is lost (PADR-049).
+4. **No WAF or per-IP limit at the edge.** Floods reach the API, which still has its tenant, client and sign-in limits. Sign-up stays closed (`CRM_SIGNUP_DAILY_CAP=0`). Trigger 4.
+5. **A long-lived SMTP access key** (SES SMTP needs a key-based password, PADR-094). It can only send, only as the one sender. It is kept in Secrets Manager and rotated by hand. The same is true in the full design.
+6. **Certificates on the server's disk.** They are lost when the server is replaced and fetched again. Let's Encrypt allows 5 certificates for the same set of names every 7 days and 5 failed validations per name per hour. Repeated replacements, or a DNS mistake, can lock the names out for days. Renewals are exempt from the per-domain limit.
+7. **Memory on a 4 GiB server.** A migration or an operator task runs beside the four programs, with swap as the margin. No host memory metric exists yet (trigger 2).
+8. **Watching is e-mail only.** An alarm read late means a longer outage. AWS sends no paging call. SES is in its sandbox for this account until production access is granted (M15-S1).
+
+### Operational Impact
+- A deploy: new digests in `image_digests`, then `terraform apply`. A secret change: the value, then a new `secrets_revision`, then apply (the services start again).
+- A server replacement: `server_zone`, then apply; the certificates come back by themselves.
+- Runbooks to write or adapt: point-in-time restore into another zone and pointing the programs at it; new server in another zone; SMTP key rotation; moving to trigger 1 and trigger 3.
+- Quarterly: a restore drill of the database to a separate instance, with the times recorded (Decision 5). Monthly: read the triggers. Before a second business: trigger 1's account question answered.
+- Cost per month (ap-south-1, on-demand, about $50 in all):
+
+  | Item | Monthly | Checked |
+  |---|---|---|
+  | m6g.medium | $18.47 | AWS price list, 2026-12-30 ($0.0253 an hour) |
+  | db.t4g.micro single-AZ | about $15.33 | not re-read here |
+  | Public IPv4 address | $3.65 | verified, $0.005 an hour |
+  | Storage, KMS, Secrets Manager, Route 53, alarms | the rest | not itemised |
+
+  The full design costs about $220 or more per environment (unverified; PADR-055 H estimated $400-450 for a one-clinic production set-up in 2026-10).
+
+### Security/Scalability Impact
+- Isolation is unchanged: the same roles, row-level security, grants and per-task AWS rights.
+- What the starter adds: containers cannot reach the server's role (IMDSv2, one hop); nothing is open but 80 and 443; the database has no route in or out except from the server. Against it: one key and one account mean one compromised administrator reaches everything, with no separate backup account to fall back on (Risk 2).
+- CloudTrail is not set up by the starter's code; whether the project account keeps a trail by default is unverified. To check before the first business data beyond Magnum's.
+- Scale: vertical only, on one server and one database, until triggers 2, 3 and 5.
+
+### Future Migration Path
+- **Fargate.** The same task definitions move to Fargate behind the ALB of `infra/modules/edge` (with WAF). Only where they run changes; the database stays where it is.
+- **Multi-AZ** is one value.
+- **Hyderabad copies.** They need an account that allows ap-south-2. AWS's page on project accounts (read 2026-12-30) shows the same Region rule after advanced features are switched on, so a standard AWS account is the likely way. It would also hold the PADR-058 B backup vault. Whether a project account can send backup copies to it is unverified; test it first. A cross-Region read replica (PADR-055 D, on its own trigger) needs RDS to stop managing the master password first: RDS cannot make a read replica of an instance whose master password it manages. Cross-Region automated backups are a separate feature and not affected.
+- **Back to t4g.small** when AWS has room and memory allows.
+- **Move to the full design** when trigger 1 fires: by snapshot restore into the new account, or in place if the account is kept.
+
+### Sources (read 2026-12-30)
+- Code: `infra/envs/starter` (`main.tf`, `compute.tf`, `data.tf`, `tasks.tf`, `alarms.tf`, `variables.tf`, `host/user-data.sh.tftpl`, `tests/environment.tftest.hcl`); `infra/modules/database`; `infra/modules/edge`; `infra/modules/services`; `infra/modules/mail`; `infra/README.md`, "The starter"; `tools/images/edge.Dockerfile`, `tools/images/Caddyfile`; `src/platform/http/routes/payment-hooks.ts`.
+- Decisions: Part 2 PADR-055 (275-405), PADR-058 (599-668), 753-757; `05e` 41-42, 119, 126-139; `05f` §3 (PADR-070), §51 (point 7); `AGENTS.md` 10, 27-28.
+- Status: `docs/build/TASKS-M15.md`, M15-S1; `docs/status/STAGE17.md`.
+- Vendors: AWS VPC pricing (public IPv4 $0.005 an hour), https://aws.amazon.com/vpc/pricing/; Route 53 health-check metrics only in US East (N. Virginia), https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/monitoring-health-checks.html; AWS managed policies for project accounts (the Region rule), https://docs.aws.amazon.com/accounts/latest/reference/scps-and-rcps-for-projects.html; RDS and Secrets Manager (no read replica with a managed master password), https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/rds-secrets-manager.html; Let's Encrypt rate limits, https://letsencrypt.org/docs/rate-limits/; Vercel terms §4 (Hobby is personal or non-commercial only), https://vercel.com/legal/terms; AWS price list API for EC2 in Asia Pacific (Mumbai), read 2026-12-30.
+
+### Classification
+- Build for launch: the starter as applied on 2026-12-30; the quarterly restore drill; a swap metric in the heartbeat (trigger 2).
+- Design the seam now: Multi-AZ (one value); Fargate and ALB with the same task definitions; the account that allows Hyderabad, and the cross-Region copy and backup vault in it.
+- Not needed until measurements justify: WAF (trigger 4), a larger server or database (triggers 2 and 5), a second API copy (trigger 3).
+
+## 55. PADR-105 — WhatsApp tracking for websites: the script finds WhatsApp links by itself, or reads the visitor id the website already has; a chat joins the newest visit recorded before it (AMENDMENT of PADR-101 and its amendment 7, `05f` §36 and §44; changes M16-04 and M16-06)
+
+Status: **ACCEPTED by the owner on 2026-12-30** (the plan: "Yes, build it"; the five questions answered by multiple choice, each "Recommended"; `docs/build/TASKS-M15.md`, M15-S7). Decision 11 was asked for by the owner the same day. The direction "general setting, privacy-safe" was accepted by the owner on 2026-12-30 (multiple choice, "Recommended"); the owner widened it the same day to a feature for every website (kinds A, B, C). The option "send the visit when the page is hidden or closed" was put to the owner and rejected. On the owner-decision list (`docs/status/STAGE17.md`, item 160).
+
+### Exact text that changes
+- §44 point 1, "The visitor's browser makes a code of 10 signs when the button is tapped": a "button" is now a link marked `data-crm-whatsapp` (mode `marked`, the default, unchanged) or, in mode `auto`, any WhatsApp link with a phone number and any `window.open` of one. The code, its format and its place stay.
+- §44 point 2, "A message takes a code once": a message takes a code, or a website visitor id (mode `site_id`), once. For an id it takes the newest visit recorded before the message was sent and removes every visit of that id up to then.
+- The runbook rule "nothing about a visitor reaches our server before a form is sent or a WhatsApp tap" is unchanged; in mode `site_id` the "tap" is a click on a WhatsApp link of the business.
+
+### Decision
+1. A website has one WhatsApp mode: `marked` (today), `auto` (kind A: the script finds WhatsApp links itself and adds `Ref: XXXXX-XXXXX` as the last line) or `site_id` (kind B: the script reads the visitor id the website already has and changes no link and no text). The JS API (kind C) works in every mode.
+2. Only links with a phone number are touched, and only the business's numbers when it lists them: a share link or another number never changes.
+3. In mode `site_id` the place of the id is set per website: a `localStorage` or `sessionStorage` key, a cookie name, or a page variable (a string, or a function with no arguments). The id must fully match the website's pattern.
+4. The pattern is written in a small safe language (plain signs, `\b`, `\d`, `\w`, sets without negation, counts up to 64, no groups, alternation, `*`, `+`, look-arounds or back references; two counted parts separated by a sign neither matches; at most 200 characters, 8 counted parts), with named presets. One server function checks and compiles it.
+5. The server keeps a keyed HMAC-SHA-256 of (website, id), under the tenant's erasure key (corrected 2026-12-31 to match the code; the text said SHA-256), and the cleaned visit for at most 7 days in `inbound.whatsapp_site_visit`, up to 3 visits per id; never the raw id there. Same public route, admission and limits as a code.
+6. The inbox looks for codes first (last line, first line, anywhere), then ids (start, end, anywhere), at most 3 of each, in the first 4,096 characters. A match joins the newest visit recorded before the message (2 minutes' grace), within 7 days, through the one join path of §44.
+7. The matched code or id is shown on the chat and the lead (`site_visitor_id`, `whatsapp_ref` on the identifier rows), under the visibility of the ad data, erased with the person.
+8. `getVisit()` carries `site_visitor_id` and `whatsapp_ref`, so a form lead stores them too.
+9. Nothing is sent for a visitor who does not click WhatsApp or send a form; the id may be read at page hide only into the browser's own record. Consent works exactly as for taps. The script writes nothing to the console.
+10. A new chat makes a lead (owner, 2026-12-30): a switch on the WhatsApp page, on by default. A chat from a number with no open lead makes one, with the matched source or "WhatsApp – source unknown"; a number with an open lead gets the chat linked to it. No match never drops a chat.
+11. New or returning (owner-requested 2026-12-30): each lead from a chat or a form is labelled when it is made, inside the tenant only: "Returning: known number" when the phone already belonged to a Contact (the existing phone matching), else "Returning: same website visitor" when its visitor id was seen on an earlier lead or chat (a hint linking to that lead, never a merge), else "New". Stored on the lead's identifier row and erased with it.
+12. A form lead and a chat with the same visitor id are never joined automatically: the hint of decision 11 is all (owner, 2026-12-30). Kind B never changes any link, marked links included, and may call a page function once, without arguments (owner, 2026-12-30).
+
+### Five layers
+- Core platform capability: the safe pattern language, the fingerprint store and the join (`src/platform/inbound`).
+- Tenant configuration: the mode, numbers, id place and pattern per website.
+- Domain logic: the lead's and the chat's identifiers (inquiry, conversation modules).
+- Reusable platform capability: the script and its JS API.
+- Vertical module: none. Nothing here is for one industry or one tracker.
+
+### Problem/Context
+Most websites have no tracking of their own and no developer to mark links: `data-crm-whatsapp` reaches few of them. Some (the first customer's) already run another tracker that puts its own visitor id at the start of every WhatsApp message and must not change. Both lose the campaign of every WhatsApp chat today.
+
+### Alternatives
+1. Send the visit when the page is hidden or closed, so a chat can be joined even without a click we saw. **Rejected by the owner (2026-12-30):** it sends data about every visitor, also those who never write, against the rule that nothing leaves the browser before a form or a WhatsApp click.
+2. A setting hard-wired to the first customer's tracker (one key, one pattern). Rejected: the product is one CRM for every business (owner, 2026-12-23), and the key differs per website.
+3. Any regular expression, run with a time limit or with RE2. Rejected: Node has no regex time limit; RE2 is a native dependency for one field; a restricted language takes the real patterns.
+4. Keep the raw id in the store. Rejected: anybody can feed the public route; a fingerprint is enough to join.
+5. Keep only the latest visit per id. Rejected: a second click after the message, before the worker runs, would replace the visit the message belongs to.
+6. A new shorter code for kind A. Rejected: a second format to find, less guessing safety, and cached v1.js copies already use `Ref:`.
+7. **Chosen:** as above.
+
+### Reason
+It covers websites with no code, websites with their own tracker and developers, with one setting, one route and one join, and keeps the privacy rule of M16.
+
+### Trade-offs
+- Kind B joins by browser, not by click: two people sharing one browser share a visit (true of the script already).
+- A page that opens WhatsApp by setting `location.href` is not seen without `crmTracking.whatsapp(url)`.
+- The id in the message is controlled by the other tracker: if it changes its format, the business changes the pattern.
+- The safe pattern language refuses some regular expressions a developer may want; presets and the test box show what works.
+
+### Risks
+- Wrapping `window.open` could clash with a page that wraps it too; any fault calls the original, and only WhatsApp addresses are changed.
+- An id read from a page variable runs page code inside our click handler; it is called once, without arguments, in try/catch.
+- Invented visits on the public route change a marketing label, never access or consent (as §44). Ids of the other tracker are not secret; a guessed id joins at most a visit of that website within 7 days, never another business's (the fingerprint has the website, the read runs under RLS).
+- Delivery from a phone that switches to WhatsApp is still unproven on real devices (§44, runbook section 5).
+
+### Operational Impact
+- One migration (schema 108, expand only); the new reads fall back on schema 107, so `SUPPORTED_SCHEMA` min stays 107.
+- The existing purge work kind also deletes expired id visits. Log lines keep fixed codes and ids only.
+- Release the workers before the API, as for §44.
+
+### Security/Scalability Impact
+- No code, id, fingerprint, visit or message text in logs, metrics, traces, the change feed, webhooks, events, work items, audit data or addresses; nothing in the browser console.
+- The pattern cannot backtrack badly (decision 4) and reads at most 4,096 characters; each website in `site_id` mode costs one compiled pattern per message (compiled for each message, not cached: corrected 2026-12-31 to match the code).
+- The same limits as taps per source and website; at most 3 visits per id.
+
+### Future Migration Path
+- More presets as trackers are met. A `v2.js` only if a change could break pages.
+- If phones turn out to drop the background request, a `sendBeacon` fallback (same body, same route).
+- Joining a form lead and a chat with the same id to one Contact stays a staff decision (a hint on both, follow-up).
+
+### Sources (read 2026-12-30)
+- Code: `apps/web/public/t/v1.js`; `src/platform/inbound/whatsapp-taps.ts`, `tap-purge.ts`, `process.ts`, `visit-envelope.ts`, `websites.ts`; `src/modules/integration/whatsapp-tap-route.ts`, `website-public-route.ts`; `src/modules/conversation/commands.ts` (`joinConversationVisit`, erasure); `src/modules/inquiry/commands.ts` (erasure); `src/app/inbound-identity.ts`; migrations 000085, 000090.
+- Decisions: §36 (PADR-101), §44 (amendment 7); PADR-014/028 (identity never guessed); PADR-003/019/020.
+- Guide: `docs/runbooks/website-tracking.md`. Plan: `docs/build/TASKS-M15.md`, M15-S7.
+
+### Classification
+- Build for launch: modes `auto` and `site_id`, the page, the inbox match, the id on the lead.
+- Design the seam now: the presets list.
+- Not needed until measurements justify: `sendBeacon` fallback; automatic joining of a form lead and a chat.
+
+### Amendments (2026-12-31)
+Status: amendments A and B were **answered by the owner on 2026-12-31** (multiple choice, each "Recommended"); C to E follow the review of the
+same day and change no product choice. On the owner-decision list (`docs/status/STAGE17.md`, item 160).
+
+- **A. When a chat makes a lead (decision 10, owner).** A message makes a lead when its conversation names no OPEN lead, not only the first
+  message of a new thread. A person whose leads are all closed (won or lost) gets a new lead, labelled "Returning: known number"; a person
+  with an open lead gets the chat linked to it. One lead per conversation turn, never one per message: a conversation that already names an
+  open lead makes nothing more. Never for STOP or START, a quick-reply tap, a redelivery, or while the business is suspended (PADR-098).
+  Exact text that changes: decision 10, "A chat from a number with no open lead makes one" now reads "A message whose conversation names no
+  open lead makes one (or links the conversation to the person's open lead)".
+- **B. An id with no click recorded (decisions 6 and 7, owner).** When a message carries a website's own visitor id that matches a `site_id`
+  website's pattern but no click was recorded for it (an ad blocker, no consent, a site that opens WhatsApp its own way), the id is still
+  written on the chat and on its lead (`site_visitor_id`) and used for the New / Returning label. Only the visit and ad details are missing;
+  the lead's source is `website`. Exact text that changes: decision 7, "The matched code or id" now reads "The matched code or id, and an id
+  of the website's pattern even with no visit recorded".
+- **C. Who sees the marks and the label (decision 7, review).** `website_match` and `returning` come only with the read of ONE lead or chat
+  by a person (a staff session): never in lists, stored replays or answers to API clients. A chat's come only to a reader of its message
+  bodies at its Location; the lead's follow the lead's own visibility, and the earlier lead is named only to a reader who may see it (its
+  Location and a held person included).
+- **D. Form leads (decisions 8 and 11).** A form or incoming-webhook lead keeps the checked `site_visitor_id` and `whatsapp_ref` of its visit
+  (6 to 100 of `A-Za-z0-9._:-`; the code in its normal form) and gets the New / Returning label by the same rule as a chat. A Meta form lead
+  has no visit and no label.
+- **E. Pages that wrap `window.open` (Risks).** The first customer's site wraps `window.open` and also rewrites link addresses in its own
+  click code. In mode `site_id` the script wraps `window.open` again at a click when the page replaced it, and counts a link the page made a
+  WhatsApp one by the end of the click. The arguments are never changed, so the order of the wrappers does not matter; one click sends once.
+  A page that keeps the browser's own `window.open` and calls it directly is still not seen (as `location.href`).
+- **Warnings, never blocks (owner's rule of 2026-12-23).** The setup page warns when a click was refused because the id did not match the
+  pattern (`last_whatsapp_refused_at`, a time only), and when a pattern accepts IDs shorter than 8 signs or IDs of digits alone.
+
+## 56. PADR-106 — The lead log: every attempt to bring in a lead, and what it made, in one list (NEW; M15-L1 to L4)
+
+Status: **PROPOSED, built on the owner's answers of 2026-12-31** (history 90 days; values shown to every reader of the log; Send
+again and Dismiss now; record as PADR-106). On the owner-decision list (`docs/status/STAGE17.md`, item 162).
+
+### Decision
+1. One list, `GET /v1/lead-log`, of every attempt to bring in a lead: website forms, server forms (`POST /v1/form-submissions`, now
+   their own event type), incoming webhooks, Meta lead ads, and WhatsApp chats that made or joined a lead. It is a read of the inbox
+   and its processing items: no copy of any payload.
+2. Each inbox entry notes what it made, in the same update as `lead_outcome`: the lead (`inquiry_id`, no foreign key), whether the
+   customer was new (`contact_new`) and the field NAMES that arrived with where each went (`placement`, at most 200 names and 16 KiB;
+   a name that looks like a phone or an e-mail is counted, never kept). Two more outcomes: `already_here` (a Meta lead whose Lead
+   was already here) and `linked` (a chat that joined the person's open lead).
+3. Attempts refused or dropped before an inbox row existed (spam `honeypot` and `too_fast`, `rate_limited`, `not_identified`, a
+   webhook's `wrong_secret`, `paused`, `too_large`) are counted per form or source, reason and hour in `inbound.intake_count`:
+   ids, codes and counts only. They are added up in memory and written every 30 seconds per business.
+4. History: 90 days on screen; the counts are deleted at 90 days by the existing hosted-answers purge kind; kept bodies are still
+   deleted at day 30, unchanged.
+5. Who sees what: the list and the detail need `integrations.view`; a field's value is shown to every reader of the log (owner,
+   2026-12-31), field by field, never the raw body as one block, never for a field that points at a restricted (health or
+   sensitive) Inquiry field, never for a click id. The lead link only for a viewer who may see the lead (`visibleInquiryIds`).
+6. Send again and Dismiss for website forms, server forms, incoming webhooks and Meta leads, with `integrations.manage`; the entry is
+   locked, so a double press queues one item. Audit rows `lead_log.sent_again` and `lead_log.dismissed`, ids and codes only.
+
+### Five layers
+- Core platform capability: the inbox notes, the counts, the read (`src/platform/inbound/lead-log.ts`, `lead-outcome.ts`,
+  `intake-count.ts`). Tenant configuration: none. Domain logic: the lead's visibility and attribution (inquiry module). Reusable
+  platform capability: none new. Vertical module: none.
+
+### Problem/Context
+A business could not see what became of a lead that a form, a webhook or Meta sent: the only list was the stuck webhook leads, and a
+spam drop or a refusal left nothing but a metric.
+
+### Alternatives
+1. A copy of every payload in a log table. Rejected: a second store of personal data, outside the erasure.
+2. One database write per refused request. Rejected: a bot wave would cost one write per request.
+3. **Chosen:** notes on the inbox entry plus hourly counts.
+
+### Reason
+It answers "what happened to my lead" from what is already stored, adds no personal data, and costs nothing per spam request.
+
+### Trade-offs
+- Up to 30 seconds of counts are lost if the server crashes (accepted). Older entries (before schema 109) show no lead link and no
+  fields. A made lead's values are seen on the lead, not in the log.
+
+### Risks
+- Values of a waiting lead are shown to every reader of the log (owner's choice); restricted fields stay hidden.
+
+### Operational Impact
+- Schema 109, expand only. The new build reads and writes the new columns only after `platform.schema_version() >= 109`
+  (`leadLogReady`), so the rolling deploy works on 108; `SUPPORTED_SCHEMA` is { min 108, latest 109 }.
+- The two indexes are built inside `current.sql`, not concurrently: every deployment holds one small business (owner, 2026-12-31). A
+  guard stops the migration when `inbound.inbox` or `platform.work_item` is over 256 MB, or an index is left invalid.
+
+### Security/Scalability Impact
+- Tenant isolation by RLS on the new table (standard policy); another business's entry answers 404. No value in logs, metrics, the
+  change feed, events, webhooks, audit data or addresses; filters and the cursor are codes and times.
+
+### Future Migration Path
+- Staff, API and import leads ("other ways in") through a published read view of the Inquiry module, when asked.
+
+### Sources (read 2026-12-31)
+- Code: `src/platform/inbound/lead-attention.ts`, `hosted-processing.ts`, `lead-source-processing.ts`, `lead-processing.ts`,
+  `process.ts`, `hosted-purge.ts`; `src/modules/adresult/log.ts` (the pattern). Decisions: PADR-003/019/020, PADR-037, PADR-101.
+
+### Classification
+- Build for launch: all of the above. Not needed until measured: concurrent index builds.
+
+## 57. PADR-107 — Delete for settings: an item nothing uses is erased; an item in use is erased after its records move to another one of the same kind; history keeps the old name (AMENDMENT of PADR-029; refines PADR-004, PADR-086, PADR-040/096, PADR-043 and PADR-084)
+
+Status: **AMENDMENT, ACCEPTED by the owner on 2026-12-31** (multiple-choice answers of that day). Delete: "If nothing is connected to
+that location we should have that feasible or if they want to force do it they should change in every place". Past history: "History
+keeps the old name". Scope: "Every gap at once". Plan: "Yes, but deploy all at the end". A custom field with values: "Move values or
+archive". The safety limits of point 6: "Accept all". On the owner-decision list (`docs/status/STAGE17.md`, item 163).
+
+### Exact text that changes (in the claude.ai Project Knowledge; the `docs/knowledge/` snapshot is synced afterwards, never edited here)
+- `05b` PADR-029, Decision, first bullet: "… "Delete" means one of five operations, chosen per entity and case:" becomes "… For business
+  records (Contacts, Inquiries, Deals, Bookings, Conversations and Messages), "Delete" means one of five operations, chosen per entity
+  and case:".
+- `05b` PADR-029, "Hard delete: only by purge jobs and offboarding (PADR-031)." becomes "Hard delete of business records: only by purge
+  jobs and offboarding (PADR-031). Settings a business admin keeps (the list in `05f` §57) are really deleted by their Delete action, at
+  once when nothing current uses the item, or after its records are moved to another item of the same kind; history keeps the old name."
+- `05e` §4 row 029: "Five deletion operations; …" becomes "Five deletion operations for business records; Delete for settings by `05f`
+  §57; …".
+- `09` blueprint line 269 "Five operations:" becomes "Five operations for business records:"; line 274 adds "Settings: Delete, or move
+  and delete; history keeps the old name (`05f` §57)."; line 277 (Classification) adds "Delete for settings (`05f` §57)".
+- Not changed: PADR-004 Stage 04 (archive, the purge job, field keys never reused, `05a`:164-170); PADR-086 point 1 (still true: the
+  move comes first); `05a` Stage 03 notes at lines 136 and 331.
+
+### Decision
+1. **Scope.** Delete covers these settings only: Locations (add, rename, delete, move); automations, drafts and archived ones too;
+   stages; sources; lost reasons; Referrers; products; custom fields and their options; contact tags, with a tags screen; booking
+   services, resources and resource types; custom roles (create, edit, delete); membership invites (cancel). Customer records are
+   unchanged: Contacts, Inquiries, Deals, Bookings, Conversations and Messages keep PADR-029 (status, merge, erase/anonymise, retention
+   hold), because erasure and retention rules apply to them.
+2. **Nothing current uses the item: Delete erases it.** Its own parts go with it (a Location's hours, closures and settings; a role's
+   permission rows; an automation's versions).
+3. **Records still use it:** the answer is `409 in_use` with counts per kind (for example "42 leads, 3 saved views, 1 published
+   automation"), kinds and counts only, never a customer's name. The admin picks a replacement; **move and delete** moves every current
+   record to it and erases the item in the same action. A role the item plays passes to the replacement, with a warning (the initial
+   stage, the inactivity target, a form's default source, a website's default Location).
+4. **The replacement** is live (not retired, archived or deleted), of the same kind (stages: the same pipeline and category, so a move
+   never reopens or closes a lead), not the item itself, and of the same tenant; another tenant's id answers 404 like an unknown one
+   (`target_invalid` otherwise).
+5. **History keeps the old name.** Current records move, closed ones too. History rows (stage and referrer changes, audit, automation
+   run history for its PADR-084 life, ad results sent (PADR-101), won Deals' product lines, frozen referral periods, the service and
+   resource of past bookings) keep the deleted item's name as text, with the reference set to empty, shown as "<name> (deleted)". Past
+   bookings of a deleted Location move to the replacement (its staff keep seeing them) and keep the old Location's name as where they
+   happened.
+6. **What a settings delete never moves** (shown as "in use" until handled on its own screen): **future bookings** of a Location,
+   service or resource (only booking actions change a customer's place or time, and they tell the customer: reminders stay correct);
+   **published automations** that name the item (edit them first; drafts are re-pointed on a move, otherwise the publish check refuses
+   the missing item); **a Location's Unite connection or WhatsApp channel** (disconnect or move first); **the last Location**
+   (`last_location`); **built-in items** (`built_in`: the tenant's system role, platform-keyed items, the platform notification types of
+   M6-12, which are switched off, never deleted).
+7. **Custom fields and options** keep the PADR-004 lifecycle. A field with no stored values: Delete gives it the `purged` status at
+   once (the row stays as the key's reservation; keys are never reused) and it is hidden everywhere. A field with values offers two
+   choices only (owner: "Move values or archive"): move the values into a live field of the same type, mapping each option, then delete;
+   or archive (values kept). An option in use moves its values to another live option of the same field; the deleted option is hidden
+   from every picker and keeps its label for history and reports (as retired options, `05f` §19).
+8. **Tags** move as a merge does (PADR-086 point 6): each Contact gets the union of its tags, no duplicates. The tags screen lists tags
+   with counts: add, rename, delete.
+9. **Referrers.** Deleting a Referrer removes the Referrer, not the person or business behind it. History reads the name live from the
+   Contact or Company it pointed to (no name is copied, so erasing that person still removes it). Frozen referral periods keep their
+   invoice ids and amounts (PADR-052).
+10. **Locations, roles, automations, invites.** Location access rights never move by themselves (moving would widen who sees data):
+    role assignments held only at the deleted Location are listed and removed with it; the admin may tick "give the same access at
+    <replacement>", checked by `roles.assign` and the escalation rule (PADR-040, PADR-096). Moving records to another Location makes them
+    visible to its staff: the dialog warns with the counts. Moving members to another role passes the escalation rule and the last-admin
+    guard. A published automation is archived first in the same dialog, ending its waiting runs with reason `workflow_deleted`; the
+    dialog says how many (so how many messages will not be sent). Starter seeding never re-creates a starter the business deleted.
+    Invite cancel deletes the pending invite with its e-mail address; the link then answers like an unknown invite.
+11. **A deletion is a business action.** One tenant transaction (`withTenant`): the item row is locked first and its uses counted
+    again inside the lock. Foreign keys stay `NO ACTION`: a use the check missed makes the delete fail with `in_use`; nothing is
+    deleted in cascade and the database never empties a reference. It needs the kind's existing manage permission at the one
+    permission point (`locations.manage`, `workflows.manage`, `inquiry_settings.manage`, `deals.manage` for products,
+    `custom_fields.manage`, `contacts.manage` for tags, `scheduling.manage`, `roles.manage`, `members.manage`); no `settings.manage`
+    exists and none is added. Audit rows `<kind>.deleted` and `<kind>.moved_and_deleted` hold who, kind, id, replacement id, counts and
+    time, no personal data. A move emits no business events and starts no automation (as restore, import, migration and
+    parameter_change, PADR-005/049); moved records' timelines show origin `settings_move`, which stage-transition reports skip.
+12. **Change feed and webhooks** (PADR-043): kinds already in the feed (`referrer`, `booking_service`, `bookable_resource`,
+    `resource_type`) get a `<kind>.deleted` entry with the id only; the existing `deleted` change type is offered to webhooks. Moved
+    records go out as normal `updated` entries, ids only.
+13. **Size.** At launch the move runs inside the request transaction with a short statement timeout and a cap (10,000 moved rows,
+    not measured); above it the answer is `too_many_to_move` with the counts. The batched move is the seam.
+14. **One shared Delete dialog** on every settings screen: counts per kind, the replacement picker, the warnings, and a plain line
+    that there is no undo. Warnings let the business go on (owner's rule of 2026-12-23); blocks are only the safety reasons of point 6
+    and the security rules of points 4, 10 and 11.
+
+15. **Owner's choices of 2026-12-31 after the build** (multiple choice, both "Accept"): a booking resource that has ever been booked
+    cannot be deleted, only retired, because proof A8 keeps its slot records (point 5 then applies to services, not to resources); a
+    cancelled invite's e-mail address stays on the shared sign-in identity until the removal of unused sign-ins (M12-09) clears it
+    (point 10 deletes the invite and its link at once). Migration 000110 committed by the owner's approval the same day.
+
+### Five layers
+Core platform capability: the delete-with-move mechanism in `src/platform` (one uses registry, where each module declares which of
+its tables point at which settings kind and how to count and move them; the `in_use` answer; lock-recount-move-delete; the history
+label rule; the audit; the `deleted` feed entry). Tenant configuration: the items themselves. Domain logic: each module's rules (what
+counts as a use, what may move, what blocks, the stage category rule, the escalation and Location-access rules). Reusable platform
+capability: the shared Delete dialog in `apps/web`. Vertical module: none; no setting turns Delete on or off.
+
+### Problem/Context
+Most settings screens had no Delete: a business admin could only retire, archive or rename, so lists filled with old items and a name
+could not be used again (keys are unique per tenant). PADR-029 was written for customer records, which carry erasure and retention
+duties and would break per-tenant unique constraints and the single RLS policy with a soft-delete column. A settings item carries
+neither duty; its only risk is the records and history that point at it.
+
+### Alternatives
+1. Keep PADR-029 for settings (retire or archive only). Strongest case: nothing lost, every step undoable, mostly built. Rejected:
+   the owner asked for a real Delete; retired items keep their names reserved and clutter every picker.
+2. A soft-delete column on settings tables. Rejected for PADR-029's own reasons (partial unique indexes, every read filters, nothing
+   erased).
+3. Hard delete with `ON DELETE CASCADE` or `SET NULL`. Strongest case: least code. Rejected: a cascade silently deletes records and
+   history; `SET NULL` on the composite `(tenant_id, id)` keys would also empty `tenant_id` without a column list; a missed reference
+   becomes silent data loss instead of an error; and there is no move.
+4. Delete only when unused, re-point by bulk edit first (as HubSpot does for stages). Rejected: the owner wants the change "in every
+   place" from the Delete itself, and bulk edit does not exist for tags, roles, options or resources.
+5. History follows the move. Rejected by the owner ("History keeps the old name"): past funnels and run logs would stop being true.
+6. Chosen: points 1 to 14.
+
+### Reason
+It gives the owner the Delete asked for, with move and delete, while customer records keep every PADR-029 duty. The database is the
+safety net: a missed reference fails loudly instead of deleting or emptying silently.
+
+### Trade-offs
+No undo (an erased item comes back only with a restore of the business, PADR-021). Reports by current value count moved records
+under the replacement, the past included (the admin's merge); reports reading history keep the old name. Every history read changes
+once to show a label when the reference is empty. A busy Location, service or resource needs its future bookings rebooked or cancelled
+first. A deleted custom field's key stays reserved.
+
+### Risks
+- Long moves on a big tenant lock many rows: the cap, a short statement timeout, the item row locked first and records in id order;
+  batches through the work queue later.
+- Saved views: re-pointed on a move; otherwise a condition on a deleted item finds nothing (fails closed) and is never dropped, since
+  a dropped condition could widen a view used as an automation's audience (PADR-086) to every customer.
+- Partners holding a deleted id get 404 after the `deleted` entry; a large move sends many `updated` entries.
+- Starter re-seeding by name would re-create a deleted starter: the seed skips starters the business deleted.
+- Moving records to another Location widens who sees them: the dialog warns with counts.
+- A reference the registry missed fails with `in_use` (`NO ACTION`); each kind has a test that a use blocks and that a move empties
+  every use.
+- Rolling deploy: the new reads of an empty reference ship with Delete; only the new build deletes.
+- A person resource (a staff member) keeps its name in booking history, as a removed Membership's past actions do; a Referrer's name
+  is never copied.
+- A restore brings back items deleted after the backup, with their references, and emits no business events.
+
+### Operational Impact
+One migration, expand only: label columns on history tables; `DROP NOT NULL` on history references that are NOT NULL today (for
+example `inquiry.stage_change.to_stage_id`); `(tenant_id, <reference>)` indexes where a counted reference has none; `DELETE` grants for
+`crm_app` on the settings tables. No foreign key is re-made and no backfill runs (an empty label with a present id reads the live
+name). The owner commits it (`npm run db:commit`). Proof A1 grant expectations change and the oasdiff gate sees the new problem codes
+(`in_use`, `target_invalid`, `last_location`, `built_in`, `too_many_to_move`) and the `deleted` change type: the owner approves the
+lines. Deployed together at the end (owner, 2026-12-31). The runbook gets one line: there is no undo; a restore is the way back.
+
+### Security/Scalability Impact
+Every lookup of the item and the replacement runs in the tenant transaction; another tenant's id answers 404; the composite
+`(tenant_id, id)` keys mean a record never points at another tenant's replacement; the tenant comes from the session. One permission
+point, no new permission; role moves pass the escalation rule and the last-admin guard; Location access never moves without the tick.
+No personal data in the `in_use` answer, audit, logs, metrics, feed or webhooks. Each count is an indexed `(tenant_id, reference)`
+lookup; moves are capped until batching exists.
+
+### Future Migration Path
+A batched move work kind when a move exceeds the cap (pool, priority, ordering key = the item, expiry, pause, retry, lease, timeout,
+dead-letter owner; no business events), the delete in its last batch. `deleted` feed entries for settings kinds that join the feed
+later. A short undo window or bin, only if businesses ask. Deleting several items at once.
+
+### Sources (read 2026-12-31)
+- Decisions: PADR-029 (`05b`:300-335; `05e` §2.3 lines 29-37, §4 row 029 line 109); blueprint `09`:268-277; PADR-004 Stage 04
+  (`05a`:164-170); `05a`:136 and 331; PADR-086 (`05f` §21), PADR-084 (§18), PADR-085 (§19); PADR-005/049, PADR-040/096, PADR-043,
+  PADR-052.
+- Code: `src/platform/policy/catalogue.ts`, `src/modules/inquiry/permissions.ts`, `src/modules/scheduling/permissions.ts`;
+  `src/modules/contact/tag-routes.ts`, `src/modules/deal/product-routes.ts`, `src/platform/http/routes/custom-fields.ts`;
+  `src/platform/fields/index.ts`; `src/platform/automation/starters.ts`, `lifecycle.ts`; `src/platform/webhooks/subscriptions.ts`;
+  migrations 000023, 000045, 000031/000032.
+- PostgreSQL 18: CREATE TABLE (https://www.postgresql.org/docs/18/sql-createtable.html), "A subset of columns can only be specified
+  for ON DELETE actions"; ALTER TABLE (https://www.postgresql.org/docs/18/sql-altertable.html).
+- Market reference, not a rule: HubSpot, "Set up and customize pipelines"
+  (https://knowledge.hubspot.com/object-settings/set-up-and-customize-pipelines).
+
+### Classification
+Build for launch: points 1 to 14 for the whole scope. Design the seam now: the batched move work kind; `deleted` entries for kinds not
+yet in the feed. Not needed until measured: the batched move itself (trigger: the first move over the cap); an undo window or bin
+(trigger: businesses ask).
+
+## 58. PADR-108 — Teams and automatic sharing of chats: a chat goes to a team, a person or both; new chats can be shared in turns per Location (NEW; M15-IX group A)
+
+Status: **NEW, ACCEPTED by the owner on 2027-01-01** (multiple choice: "Accept all four (Recommended)", for the inbox decisions
+PADR-108 to PADR-111, after the owner's request of the same day: "We should be able to assign the chats to the sales people").
+On the owner-decision list (`docs/status/STAGE17.md`, item 167). Built on branch `m15-ix-assign` (M15-IX group A, IX-1 and IX-2;
+schema 114, the migration in `migrations/current.sql`, committed only by the owner's `db:commit` after `migration-reviewer`).
+
+### Exact text that changes
+- No accepted PADR text changes. The M4-08 shared inbox API (`docs/build/TASKS-M4.md`, M4-08) assigned a chat to one person only;
+  from this record a chat may also carry a team (`conversation.assignee_team_id`). Unassign clears both.
+
+### Decision
+1. **Teams are a reusable platform capability.** Two tenant tables in the `conversation` schema: `conversation.team` (a name,
+   unique per business ignoring case) and `conversation.team_member` (a team and a Membership). Both have forced row-level security
+   with the standard policy, `tenant_id` first in every key and composite foreign keys `(tenant_id, id)`, so a team can never hold
+   another business's Membership. Creating, renaming and deleting teams and changing their members needs `inbox.manage` for the
+   whole business (the Tenant admin role gets it; a business admin can give it to another role).
+2. **A chat can be assigned to a team, to a person, or to both.** Assigning needs `conversations.manage` at the chat's Location,
+   asked of the one permission point. The person must be able to see the chat's Location (`conversations.view` there). With a team
+   and a person together, the person must be a member of that team. A team alone: the chat waits in the team's queue with no
+   person. Another business's team or Membership answers 404, like an unknown one. Assignments and unassignments are audited with
+   ids only.
+3. **Automatic sharing is off by default and set per Location.** One rule per Location: `off`, or `round_robin`, optionally only
+   among one team's members. The business switches it in Settings > Inbox > Inbox setup (`inbox.manage`).
+4. **Who may take a turn:** an active staff Membership in good standing (never an operator), with `conversations.view` at the
+   chat's Location, marked available (the availability switch; no row means available), and, with a team rule, a member of that
+   team. A person changes their own availability; the inbox manager may change anyone's.
+5. **Whose turn it is:** round robin among the people who may take a turn. The one who has waited longest since their last
+   automatic chat goes first; a person never picked goes before anyone; ties go to fewer turns, then to the lower id. The turns are
+   read from the audit rows of this action (`conversation.auto_assigned`, ids only). One pick at a time per Location (an advisory
+   lock); the chat is locked and read again under it, so two work items never take the same chat or the same turn.
+6. **It never overrides a manual assignment.** The work item reads the chat when it runs: a chat that already has a person is left
+   alone, and a rule switched off meanwhile shares nothing.
+7. **Nobody eligible: the chat stays unassigned** (it shows in the Unassigned folder) and the metric
+   `conversation_auto_assign_no_assignee_total` counts it, with no personal data in its labels.
+8. **When a Membership ends, that person's open chats go back to the team queue**: the team stays and the person is cleared; a
+   chat with no team becomes Unassigned. It is a business action (audited, ids only) and emits no message to the customer.
+9. **The work kind `conversation.auto_assign`**: pool b, ordering key = the conversation (also its dedupe key), queued in the same
+   transaction that records a NEW chat's first inbound message, ids only in the item, completion fenced by the attempt (the
+   assignment and the completion are one transaction, so a worker that lost its claim rolls its assignment back), held during
+   maintenance and suspension. Its full declaration (priority, expiry, retry, lease, timeout, dead-letter owner) is in
+   `src/modules/conversation/auto-assign.ts`, as PADR-005/049 require.
+
+### Five layers
+Core platform capability: the work kind, the fenced completion, the one permission point and the audit. Reusable platform
+capability: teams and team members, assignment to a team or a person, the round-robin pick and the availability switch, for every
+business and every channel. Tenant configuration: the teams, their members, the rule per Location, availability. Domain logic: the
+eligibility rules (Location visibility, team membership, active Membership). Vertical module: none.
+
+### Problem/Context
+The owner compared the inbox with Gallabox's and asked for chats to be given to salespeople and to teams, and for new chats to be
+shared automatically. The M4 inbox assigned a chat to one person by hand only. A business with several Locations and a sales team
+needs a queue per team and an even share of new chats, without anyone seeing a chat of a Location they may not see.
+
+### Alternatives
+1. Keep assignment to a person only (M4-08). Strongest case: nothing new to build or secure. Rejected: the owner asked for teams and
+   automatic sharing.
+2. Teams as a role or a Location group in Identity & Access. Strongest case: one place for "who belongs where". Rejected: a team is
+   an inbox queue, not a right; mixing it with roles would let a team change what someone may see.
+3. Share by the fewest open chats (load-based). Strongest case: fairer when chats differ in length. Not chosen for launch: it needs
+   a live count per person and a definition of "open" per business; kept as a later rule mode.
+4. One rule for the whole business. Strongest case: simpler screen. Rejected: Locations have different staff; a per-Location rule
+   keeps every pick inside the people who may see that Location.
+5. Chosen: points 1 to 9.
+
+### Reason
+Round robin from the audit of earlier turns is simple, needs no new counter table, and is checked against the same permission
+point as every read, so automatic sharing can never widen who sees a chat.
+
+### Trade-offs
+Round robin ignores how busy a person is. The turn order depends on the audit rows of earlier turns: if they are purged, the order
+restarts (harmless). A person who forgets to mark themselves unavailable still gets chats.
+
+### Risks
+- A chat shared to someone who may not see its Location: prevented by asking the permission point at the time of the pick, not when
+  the rule was saved.
+- Two work items racing for one chat or one turn: the advisory lock per Location and the re-read under the chat's lock.
+- Chats left with a person who has left: point 8. Until point 8 is built, such chats count as Unassigned in the folders (the
+  Unassigned folder already includes chats whose Membership is no longer active).
+- A team rule where no member may see the Location: nobody eligible, the chat stays unassigned and the metric shows it.
+
+### Operational Impact
+One migration (schema 114; the owner commits it). The metric `conversation_auto_assign_no_assignee_total` is watched per
+deployment; a steady rise means a business's rule has nobody available. No new alert page.
+
+### Security/Scalability Impact
+Every team, member, rule and pick is read and written inside the tenant transaction under row-level security; composite keys stop
+cross-business references; the tenant comes from the session or the work item, never from the request body. One pick per Location
+at a time is enough at launch sizes; the lock is per Location, so Locations do not wait for each other.
+
+### Future Migration Path
+A load-based rule mode; working hours per person instead of a manual switch; skills-based routing (by tag or language); sharing of
+reopened chats, not only new ones. Each is a new rule mode behind the same work kind.
+
+### Sources (read 2027-01-01)
+- Decisions: PADR-005/049 (work kinds), PADR-007 and PADR-040 (one permission point), PADR-003/019/020 (isolation).
+- Build: `docs/build/TASKS-M4.md` (M4-08, M4-09), `docs/build/TASKS-M15.md` (M15-IX group A, IX-1 and IX-2).
+- Code: `src/modules/conversation/auto-assign.ts`, `auto-assign-queue.ts`, `inbox.ts`, `inbox-routes.ts`, `permissions.ts`;
+  `migrations/current.sql` (schema 114).
+- Market reference, not a rule: the owner's Gallabox inbox screenshot of 2027-01-01.
+
+### Classification
+Build for launch: points 1 to 9 (points 1 to 7 and 9 built on `m15-ix-assign`; point 8 is still to build). Design the seam now:
+the rule mode field for later modes. Not needed until measured: load-based or skills-based sharing (trigger: businesses ask).
+
+## 59. PADR-109 — Inbox previews, message-text search and folder counts: the list shows the last message, staff can search inside message text, folders show how many (AMENDMENT of PADR-053 and of the M4-08/M4-09 inbox design decisions)
+
+Status: **AMENDMENT, ACCEPTED by the owner on 2027-01-01** (multiple choice, each "Recommended": "Show preview, business can turn
+off"; search by "Name, phone and message text"; "Yes, show counts"; then "Accept all four (Recommended)" for PADR-108 to PADR-111).
+**Owner's change from the draft** (multiple choice, same day, "Who may see message previews and search inside message text?"):
+"Everyone who can see the chat", not only holders of the health-data permission. On the owner-decision list
+(`docs/status/STAGE17.md`, item 167).
+
+### Exact text that changes (in the claude.ai Project Knowledge; the `docs/knowledge/` snapshot is synced afterwards, never edited here)
+- `05d` PADR-053, Future Migration Path: "message-body search only with an engine and a legal check" becomes "message-text search
+  in the inbox by a bounded scan (`05f` §59); its next step is a PADR-080 token table; an engine only on the triggers above".
+- `05d` PADR-053, "result cap (50 per page, cursor paging, no totals)": unchanged for search results. Added: "Inbox folder counts,
+  capped at 999+, are not search totals (`05f` §59)."
+- `05d` PADR-053, measurement triggers, "large free-text corpora such as message bodies": stays an engine trigger; the first step
+  for message text is the trigger in point 7 below.
+- `docs/build/TASKS-M4.md`, M4-09 design decision 2: "the list never shows message text, only who, when, window state, opt-out and
+  held badges" becomes "the list shows a last-message preview unless the business turned it off (PADR-109), and who, when, window
+  state, opt-out and held badges".
+- M4-08 (the conversation list answer): "a row never carries message text" becomes "a row carries `last_message_preview` unless the
+  business turned it off (PADR-109)"; the API description "a message body is never a filter" becomes "message text is searched
+  only through the inbox search in the body of a POST (PADR-109)".
+- M4-08/M8 "no totals" for the inbox: the folder counts of point 8 are added.
+- Not changed: PADR-053's rules on search text (body only, never logged, no URLs, no query history, no result caching); opening a
+  chat's full messages (point 3).
+
+### Decision
+1. **The list shows a last-message preview.** About 80 characters of the newest message by arrival, or its kind when it is not
+   text: "Photo", "Voice note", "File" (and the other kinds the chat already shows), never a file's name. On by default; the
+   business turns it off with the tenant parameter `inbox.message_preview` (`inbox.manage`); off, no preview is sent at all.
+2. **Who sees previews and may search message text: everyone who can see the chat in the list** (owner's change from the draft):
+   `conversations.view` at the chat's Location, with the held-customer rule of the list (a held Contact's chats are left out without
+   `retention_hold.view`). The health-data permission is not needed for the preview or for search.
+3. **Opening a chat's full messages keeps its existing permission rule** (message bodies need `health_data.view` or
+   `clinical_record.view`, M4-08). So a person without it sees previews and search hits in the list but not the full thread.
+4. **The preview is read live and never stored.** It comes from the newest message row when the page is read (the index
+   `message_stub (tenant_id, conversation_id, created_at, id)`); nothing is copied into the conversation row, a cache, the change
+   feed or a webhook. A list page that carries previews writes **one audit row** with the ids on the page and a count, never text.
+5. **Search covers name, phone and message text.** The words go in the body of a POST, are never logged, never put in a URL, a page
+   title or browser storage, and never cached in the browser (no query key holds them; the inbox caches are cleared on lock,
+   switch and logout). Telemetry holds length, latency and a result-count range only, as PADR-053.
+6. **The first version of message-text search is a bounded scan**: the viewer's Location scope, messages of the last 180 days, at
+   least 3 characters, the search statement timeout, 50 results per page with a cursor. The 180 days and the 3 characters are
+   ops-console platform settings, applied live without a restart. A scan, because PADR-080 measured that GIN and trigram indexes
+   cannot be used by the application role under row-level security.
+7. **The next step is measured.** Trigger: message-text search p95 above 1,000 ms, or more than 1% of message-text searches timing
+   out for one business over a week. The step: a PADR-080 token table for message words (B-tree ranges, which work under
+   row-level security), written by the one search layer.
+8. **Folders show counts**, capped at 999+, for the chats the viewer may open (their `conversations.view` Locations, the held rule
+   of point 2). "Mentions" is 0 until internal notes with @mentions exist.
+9. **Narrowed after the isolation review (2027-01-01).** Preview text and message-text matches go to staff (a Membership) only;
+   a service client gets the message kind, never text, and never a person's display name. When the business turns previews off,
+   message text is searched only for a caller who may read message bodies (point 3). A match on name, phone or WhatsApp number
+   needs a Contact the caller may see (`contacts.view`), so a number cannot be guessed digit by digit.
+10. **Where the first version lives.** The bounded scan of point 6 is in the conversation module
+   (`src/modules/conversation/search.ts`) and reads the Contact name and phone in the same tenant transaction, as the list
+   already does. This is a recorded exception to "one search layer" for the scan only: it holds no index, no cache and no copy of
+   text. The measured next step of point 7 (the token table) is written and read by the one search layer in `src/platform/search`,
+   and the scan moves there with it.
+
+### Five layers
+Core platform capability: the one search layer, the audit, the ops-console settings. Reusable platform capability: the preview,
+the message-text scan and the folder counts for every channel. Tenant configuration: the preview switch. Domain logic: which
+message kinds have a label, the held rule. Vertical module: none.
+
+### Problem/Context
+The M4 inbox and PADR-053 kept message text out of the list, search and totals, a privacy choice made when the first business was
+a clinic and messages were treated as health data. The owner compared the inbox with Gallabox's, which shows the last message
+("Image", "Welcome to ...") and counts per folder ("Unassigned 197"), and chose a preview, search inside message text and counts.
+This is one general CRM for every business (owner's rule of 2026-12-23): the business decides, with a switch.
+
+### Alternatives
+1. Keep the M4 rules (no text, no totals). Strongest case: the least data shown to the most people. Rejected by the owner.
+2. Preview and search only for holders of the health-data permission (the draft). Strongest case: a clinic's receptionist without
+   that permission never reads message text. Rejected by the owner ("Everyone who can see the chat"); a business that wants the
+   stricter rule turns the preview off.
+3. Store the preview on the conversation row. Strongest case: a cheaper list read. Rejected: a second copy of message text to keep
+   in step with edits, erasure and holds.
+4. A search engine for message text now. Rejected: PADR-053's triggers are not met; a second store of message text.
+5. Chosen: points 1 to 8.
+
+### Reason
+It gives staff what they need to work the inbox, keeps message text in one place (the message row), and leaves the business the
+switch. Search stays in PostgreSQL under row-level security, bounded so it cannot load the database.
+
+### Trade-offs
+More people read some message text (the preview and search hits) than before. Message-text search is a scan: slower than name
+search, limited to 180 days and 3 characters until the token table exists. Counts cost one query per folder per refresh.
+
+### Risks
+- **Health content in previews for people without the health-data permission**: by the owner's choice; the audit row per page
+  records who saw which chats; the business can turn the preview off. To raise with the first business at onboarding.
+- Search text leaking through logs or URLs: the rules of point 5, checked by the existing privacy scan (proof A11).
+- A slow scan on a big business: the statement timeout, the 180-day window, the minimum length, and the trigger of point 7.
+- Erased or held messages: the preview and search read live rows, so erased messages are gone and held Contacts follow the rule of
+  point 2.
+
+### Operational Impact
+Two ops-console settings (the window and the minimum length). Watch message-text search p95 and timeouts per business (no query
+text). No migration for the preview (built on the existing index); the counts and preview ship with schema 114 (PADR-108).
+
+### Security/Scalability Impact
+Every preview, count and search runs inside the tenant transaction under row-level security and the Location scope of the one
+permission point. No message text in logs, metrics, traces, URLs, the change feed, webhooks or audit rows. The scan is bounded per
+business; the token table is the measured next step.
+
+### Future Migration Path
+The PADR-080 token table for message words (point 7), then an engine only on PADR-053's triggers. A per-role preview rule, if
+businesses ask for it.
+
+### Sources (read 2027-01-01)
+- Decisions: PADR-053 (`05d`:274-317), PADR-080 (`05f` §14), PADR-042 (holds), PADR-007/040.
+- Build: `docs/build/TASKS-M4.md` M4-08 and M4-09 design decision 2; `docs/build/TASKS-M15.md` M15-IX group A (IX-3).
+- Code: `src/modules/conversation/inbox.ts`, `routes.ts`, `permissions.ts`; `src/platform/search/index.ts`;
+  `src/platform/settings/index.ts`.
+
+### Classification
+Build for launch: points 1 to 8. State on 2027-01-01: the preview (point 1) and the counts (point 8) are built on `m15-ix-assign`,
+but with the draft's rule (preview text only for a person who may read message bodies) and without the audit row; the owner's
+change (point 2), the audit row (point 4) and message-text search (points 5 to 7) are still to build. Design the seam now: the token
+table behind the search layer. Not needed until measured: the token table itself (point 7 trigger) and any engine.
+
+## 60. PADR-110 — Each business brings its own AI key and picks a model per job; AI may auto-reply to customers once the safety tests pass (AMENDMENT of PADR-054 A, B, C, J and K, and of PADR-072 Decision 3)
+
+Status: **AMENDMENT, ACCEPTED by the owner on 2027-01-01** (multiple choice: "Also allow auto-reply"; providers "Anthropic (Claude),
+OpenAI (GPT), Google (Gemini), OpenRouter", with the owner's words "From complete CRM admin panel we should be able to set which
+provider should we use"; then "Accept all four (Recommended)" for PADR-108 to PADR-111). **Owner's change from the draft**
+(multiple choice, same day, "When may a business switch on AI auto-reply?"): "As soon as safety tests pass", not after a two-week
+wait. The owner's request: "AI replies. they can also able to setup there own api key from the setting and which model to choose
+for what". This record is also gate 2 of PADR-054 A (the owner's sign-off), once and platform-wide. On the owner-decision list
+(`docs/status/STAGE17.md`, item 167). Under 05f > 05e > Part 2 it governs where it differs.
+
+### Exact text that changes (in the claude.ai Project Knowledge; the `docs/knowledge/` snapshot is synced afterwards, never edited here)
+- PADR-054 A, gate 1 (as amended by PADR-072: "Vendor terms are confirmed in writing and recorded in the sub-processor register")
+  becomes: "The business admin accepts the disclosure when entering the business's own key (`05f` §60 point 5)."
+- PADR-054 A, gate 2 (as read with `05e`:218: the owner's sign-off) becomes: "This record (`05f` §60), one platform-wide
+  sign-off." Gates 3 (the AI proof, now including the auto-reply safety tests of point 8) and 4 (the business switches each job on)
+  stay.
+- PADR-054 A, feature set, "Patient assistant on WhatsApp (autonomous)": reads "AI auto-reply on WhatsApp (autonomous), under
+  `05f` §60 point 8"; "answers from a clinic-approved knowledge set" reads "from the business's approved instructions and knowledge
+  text and the last 20 messages of the same chat".
+- PADR-054 B, "Allow-list: exact model IDs ... configuration-as-code" (as amended by PADR-072: "The allow-list lists exact
+  providers and model IDs, as reviewed code, never a runtime or tenant setting") becomes: "Providers are adapters in the one
+  gateway, reviewed code; the platform operator turns each on or off in the ops console; each business picks the model per job
+  from its vendor's list (`05f` §60 points 2 to 4)."
+- PADR-054 B, the daily contract check ("still offered, still on the allow-list and still within the vendor terms recorded")
+  becomes: "a model the vendor no longer lists shows a warning to the business; a call the vendor refuses fails closed".
+- PADR-054 B, retention and "Never a vendor that trains on customer data": becomes "The vendor's terms, retention and training
+  settings are the business's own contract, on its own key; the disclosure says so."
+- PADR-054 C, context minimization for the assistant: adds "auto-reply may read the last 20 messages of the same chat; never
+  internal notes, Tasks, other customers' data or sensitive and health fields".
+- PADR-054 J: "AI usage is a monthly consumption allowance per plan" becomes "AI use is billed by the business's vendor on the
+  business's key; the gateway still meters it and keeps the protective limits (`05f` §60 point 10)".
+- PADR-054 K: "Patients are told at the start that they are talking to an automated assistant" becomes "Telling the customer that
+  they are talking to an automated assistant is a business setting, on by default, with a warning when turned off"; adds "a 'Sent
+  by AI' marker on each AI message for staff".
+- PADR-072 Decision 3, "Allow-list of providers and model IDs as reviewed code": as PADR-054 B above. "No vendor that trains on
+  customer data; zero retention ...; a sub-processor register entry for the AI provider": becomes "the vendor is the business's
+  own, under its own contract; the platform records which provider each business uses". "Gates 2, 3 and 4 per tenant": becomes
+  "gate 2 once, platform-wide (this record); gates 3 and 4 per business". The switch-on disclosure moves to key entry (point 5).
+- Not changed: the one gateway (PADR-072 Decision 4); PADR-054 D (propose, validate, confirm, execute), E (untrusted content,
+  output validation, hand-off, loop protection), F (no prompts or outputs in logs; interaction records without content), G, H (pool
+  e) and I; the never-autonomous list; the emergency holding reply (05e §2.2).
+
+### Decision
+1. **One key per provider per business.** A business admin enters the business's own API key for a provider. It is stored
+   encrypted through the secret store (`src/platform/secrets`; the database keeps only the reference), never shown again, and only
+   its last 4 characters are displayed. Replacing or removing it is audited with ids only. Only the gateway reads the value.
+2. **Providers: Anthropic, OpenAI, Google Gemini and OpenRouter.** Each is an adapter of reviewed code in ONE gateway,
+   `src/platform/ai`; no other module calls a model vendor (the CI check of PADR-054 B stays). The platform operator turns each
+   provider on or off in the ops console, applied live with no restart. A provider turned off stops every business's jobs on it
+   (fail closed, with a notice to the business).
+3. **A model per job.** Each business picks a provider and a model for each job: summary, reply draft, assist, auto-reply. The model
+   list comes from each vendor's own list endpoint, called with the business's key. A model not on the vendor's list is saved with
+   a warning (warn, don't block; owner's rule of 2026-12-23).
+4. **The key is checked when entered** by reading the vendor's model list with it; a failed read shows a warning on the card.
+5. **Gate 1 is the business admin's disclosure.** When entering a key, the admin accepts a disclosure: customer messages and the
+   context of point 9 are sent to the named vendor under the business's own contract with it, and may be processed outside the
+   hosting country (as PADR-072's switch-on line). The acceptance is audited (who, when, provider; no content).
+6. **Gate 2 is this record**, one platform-wide sign-off by the owner. **Gates 3 and 4 stay**: the AI proof must pass, and the
+   business switches each job on, one switch per job.
+7. **AI auto-reply to customers is allowed.** A business may switch it on **as soon as the auto-reply safety tests (the AI proof,
+   gate 3) pass**; there is no waiting period (owner's change from the draft).
+8. **The auto-reply safety tests** (all in the AI proof, all green before any business may switch it on):
+   - only inside the 24-hour customer service window, only free-form replies, never marketing (category `reply`); it never starts
+     a conversation;
+   - STOP and any opt-out stop it at once;
+   - the prompt-injection rules and the output validator of PADR-054 E; a reply that fails is held for staff, not sent;
+   - hand-off on urgent words, with the emergency holding reply (the business's phone number and the Location country's
+     emergency number, 05e §2.2);
+   - at most 10 AI replies per chat per hour, then hand-off;
+   - detecting two bots answering each other, then hand-off;
+   - a "Sent by AI" marker on each AI message for staff;
+   - kill switches at business, provider and platform level, each stopping AI sends within 1 minute (a queued reply reads the
+     switches again before it is sent);
+   - fail closed: no key, a refused key, a vendor error or timeout, an exhausted quota, a switch off or a validator hit means no AI
+     reply; the chat goes to staff with the holding reply of PADR-054 B and E.
+9. **What auto-reply may read:** the business's approved instructions and knowledge text, the customer's first name, and the last
+   20 messages of the same chat. Never internal notes, Tasks, other customers' data, or sensitive and health custom fields. A shared
+   or unresolved contact point gets no auto-reply (PADR-054 C). Staff jobs (summary, reply draft, assist) act as the requesting user
+   under their own scope (PADR-054 C, unchanged).
+10. **Cost (PADR-054 J):** the business's vendor bills the business on its own key; the platform does not resell AI. The gateway
+    still meters tokens per business and job in the interaction record (no content), shows them to `ai.usage.view` holders, and
+    keeps the protective limits (per-request token caps, the reply cap of point 8, a per-business per-minute AI rate).
+11. **Telling the customer it is an automated assistant** is a business setting, on by default; turning it off shows a warning and
+    is allowed (PADR-054 K as amended).
+
+### Five layers
+Core platform capability: the one gateway with its adapters, the secret store, the kill switches, metering, fail closed. Tenant
+configuration: the keys, the model per job, the switches per job, the disclosure setting, the instructions and knowledge text.
+Domain logic: the auto-reply rules of point 8, the context of point 9, the hand-off. Reusable platform capability: interaction
+records, the output validator. Vertical module: none.
+
+### Problem/Context
+PADR-054 and PADR-072 built AI around a platform-chosen allow-list of models, with the platform paying a plan allowance and a
+written vendor confirmation per tenant. The owner wants each business to use its own AI account and key, to choose which model does
+which job, and to let AI answer customers by itself, as competing inboxes do. This moves the vendor contract, its terms and its cost
+to the business, and makes the safety of auto-reply the platform's main duty.
+
+### Alternatives
+1. Keep the platform's own keys and allow-list (PADR-054/072). Strongest case: one reviewed set of models and vendor terms for
+   everyone. Rejected: the owner wants businesses to bring their own keys and choose models.
+2. Draft-only AI (staff always sends). Strongest case: no AI message reaches a customer unchecked. Rejected by the owner ("Also
+   allow auto-reply"); it stays available as a business's choice.
+3. A fixed model list per provider in code. Strongest case: only tested models. Rejected: vendors add models often; the vendor's own
+   list with a warning for unknown models follows the owner's warn-don't-block rule.
+4. Auto-reply only after a two-week observation period (the draft). Rejected by the owner: "As soon as safety tests pass".
+5. Chosen: points 1 to 11.
+
+### Reason
+The business owns its vendor relationship and cost; the platform keeps what it must own: one gateway, the safety tests, the kill
+switches, the context rules and fail closed. The safety of an auto-reply does not depend on which model answers, because the
+output validator, the caps and the hand-off are deterministic code.
+
+### Trade-offs
+Models are no longer tested by the platform one by one; a weak model gives weak answers within the safety limits. Four adapters to
+keep working as vendors change their APIs. Vendor terms (training, retention, location) vary by business.
+
+### Risks
+- **WhatsApp's terms**: WhatsApp's terms bar general-purpose AI chatbots from 15 January 2026, while business-support use is
+  reported as allowed. **Unverified against Meta's own text.** Mitigation: auto-reply answers only inside the business's own
+  instructions and knowledge, hands off otherwise; the owner's team checks Meta's text.
+- A business key leaked: stored only in the secret store, never in logs, URLs, the database, work items or answers; only the last 4
+  characters shown.
+- Prompt injection from a customer's message: PADR-054 E, the output validator and the 20-message context limit; safety holds even
+  if the model is hijacked.
+- Message text sent to a vendor outside the hosting country, including health content: by the business's disclosure (point 5).
+- OpenRouter forwards a prompt to another company's model; the terms are those of OpenRouter and that company, under the business's
+  own choice. The disclosure names the provider.
+- A runaway loop or a flood of AI replies: the 10-per-hour cap, bot detection, the per-business rate and the kill switches.
+- Turning the disclosure off may break a customer's trust or a local rule: a warning, the business's choice.
+
+### Operational Impact
+The ops console gets a provider on/off switch per provider and a platform-wide AI kill switch, applied live. Watch per provider:
+error and timeout rates, fail-closed counts, hand-off rates, validator and injection hits (counts only). No vendor account for the
+platform itself. A migration for the key references, the model per job and the switches (committed by the owner).
+
+### Security/Scalability Impact
+Keys through the one secret store; the gateway is the only reader. Every AI job reads tenant data inside the tenant transaction,
+as the requesting user or as the assistant actor bound to one Contact. No prompts or outputs in logs, traces, metrics, errors, the
+change feed or webhooks (PADR-054 F). AI work stays in pool (e), so slow vendors never delay sends in pool (a).
+
+### Future Migration Path
+More providers as new adapters; a platform-paid plan option for businesses without their own key (the old allowance of PADR-054 J);
+other channels for auto-reply behind the same actor; per-Location instructions.
+
+### Sources (read 2027-01-01)
+- Decisions: PADR-054 (Part 2:28-187; `05e`:26-28 and 218), PADR-072 (`05f` §5), PADR-035 (`05c`:5-30), PADR-081 (`05f` §15),
+  PADR-048, PADR-102 (ops console).
+- Code: `src/platform/secrets/index.ts`, `src/platform/settings/index.ts`, `src/platform/messaging/send.ts`.
+- External, unverified: Meta's WhatsApp Business terms on AI chatbots from 15 January 2026, as cited in PADR-054's Problem/Context
+  (secondary coverage; Meta's own text not re-read).
+
+### Classification
+Build for launch: points 1 to 11, with auto-reply switched off for every business until the safety tests pass. Design the seam now:
+a platform-paid option beside the business's own key. Not needed until measured: fine-tuning or embeddings (PADR-054 classification
+unchanged).
+
+## 61. PADR-111 — Staff send photos and files: the file is kept encrypted in the CRM and Gallabox fetches it through a short-lived link of our own (NEW; M15-IX)
+
+Status: **NEW, ACCEPTED by the owner on 2027-01-01** (multiple choice: "Accept all four (Recommended)" for PADR-108 to PADR-111,
+after the owner's request of the same day: "We should have all the feature, Attach files, photo"). On the owner-decision list
+(`docs/status/STAGE17.md`, item 167).
+
+### Exact text that changes
+- No accepted PADR text changes. PADR-081 item 12 lists what is not used from Gallabox; sending media is not on it. This record
+  adds outbound photos and files to the `gallabox` adapter behind `MessagingChannel` (PADR-081 item 1).
+
+### Decision
+1. **Staff upload the file to the CRM** through the one files helper, `src/platform/files` (encrypted at rest in the application,
+   AES-256-GCM, one stream per object, bound to the business). The file belongs to the message and the chat shows it, as an
+   incoming photo or file already is (M15-S111). Its size and type are checked before upload against the limits the provider
+   documents for each kind (photo, video, audio, document).
+2. **Why a link of our own.** Gallabox's send body for a photo, video, audio or document takes a link (`path`) that Gallabox fetches.
+   Because the files helper encrypts in the application, a plain S3 presigned link would serve unreadable bytes. So the CRM hands
+   Gallabox its own link route, **`GET /v1/media-links/{token}`**, which decrypts and streams the file.
+3. **The token:** random, at least 256 bits, stored only as a hash (like the webhook path token of PADR-081 item 5), valid **60
+   minutes**, at most **5 fetches**. The 60 minutes and the 5 fetches are ops-console platform settings, applied live. The business
+   and the file come from the token's row, never from the request. An unknown, expired or used-up token gets **the same 404**. The
+   token is never logged, never put in the change feed, a webhook, an audit row or an error; the route's log line holds no path.
+   The answer carries the file's type, `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`; the route is rate-limited.
+4. **Sending goes through the one send path** (`src/platform/messaging/send.ts`), category `reply`, **inside the 24-hour window
+   only**; outside it only a template may be sent (PADR-035, PADR-048), and media templates are not in this record. Consent,
+   opt-out, the attempt written before the call and the `outcome_unknown` rule (PADR-081 item 6) apply unchanged.
+5. **Erasure and retention:** the file is erased with the person's messages (PADR-029); used-up and expired token rows are purged.
+6. **Confirm on the first live send whether Gallabox fetches the file at once.** If it fetches later or more often, the two
+   ops-console settings are raised, with no code change. Unverified until then.
+
+### Five layers
+Core platform capability: the files helper, the one send path, the ops-console settings. Reusable platform capability: the
+short-lived media link, for any provider that fetches media by link. Domain logic: the window rule and the kinds. Tenant
+configuration: none. Vertical module: none.
+
+### Problem/Context
+The owner asked for staff to attach photos and files in the inbox, as Gallabox's own inbox does. Incoming photos and voice notes are
+already saved and shown (M15-S111). Sending needs Gallabox to reach the file, but the CRM keeps every file encrypted in the
+application, so the storage's own links cannot be handed out.
+
+### Alternatives
+1. An S3 presigned link. Strongest case: no route to build. Rejected: it serves the encrypted bytes, which Gallabox cannot read.
+2. A second, unencrypted copy in a bucket with a presigned link. Strongest case: S3 serves it. Rejected: it weakens encryption at
+   rest and leaves a plain copy to track and erase.
+3. Upload the file to Gallabox first. Strongest case: no link of ours at all. Not chosen: no upload endpoint was found in the
+   Gallabox documentation read for the facts file (`docs/status/GALLABOX-CONTRACT-FACTS.md`); it would also keep a copy at the
+   provider. Kept as a path if Gallabox documents one.
+4. A long-lived link. Rejected: a leaked link would open a customer's file for days.
+5. Chosen: points 1 to 6.
+
+### Reason
+The file stays in one encrypted place; the link is short, hashed, counted and answers like an unknown one when it is not valid, so
+a leaked or guessed link is worth little.
+
+### Trade-offs
+One public route that decrypts on request; a link that expires before Gallabox fetches it fails the send (seen as a failed
+delivery, raised to staff). The file is read from storage for each fetch.
+
+### Risks
+- A leaked link opens the file until it expires or is used up: 60 minutes, 5 fetches, no-store, never logged.
+- Gallabox fetching late, more than 5 times, or from a cache: point 6; the settings are raised live.
+- A malicious or oversized upload: type and size checks before upload; the chat never runs a file.
+- Guessing tokens: 256 bits, the same 404 for every failure, the rate limit.
+
+### Operational Impact
+Two ops-console settings. A migration for the token table (hashed token, file, expiry, fetch count; standard row-level security),
+committed by the owner. Watch link fetch failures and sends that fail with an expired link (counts only).
+
+### Security/Scalability Impact
+The route runs without a staff session; the token is the only authority and it names the business, so the file is read inside that
+business's tenant transaction. The token is the only secret in the link, and the link carries no file name or message text; none of them reach logs, metrics,
+traces, the change feed or webhooks. Each fetch decrypts one file in memory (the files helper's chosen trade-off).
+
+### Future Migration Path
+Media templates outside the window; the `meta_cloud` adapter's media upload (PADR-081 future path) behind the same interface;
+batching large files through a verified temporary file if a measured file outgrows memory.
+
+### Sources (read 2027-01-01)
+- Decisions: PADR-081 (`05f` §15), PADR-035 (`05c`:5-30), PADR-048, PADR-029, PADR-030/058 (encryption at rest).
+- Facts: `docs/status/GALLABOX-CONTRACT-FACTS.md` section 3 (send types); `docs/build/TASKS-M15.md` M15-WA-M (Gallabox's send
+  bodies use `caption`, `path`, `mimeType`).
+- Code: `src/platform/files/crypto.ts`, `src/platform/files/index.ts`, `src/platform/messaging/send.ts`.
+
+### Classification
+Build for launch: points 1 to 6. Design the seam now: the link route is provider-neutral. Not needed until measured: media
+templates and the temporary-file path.

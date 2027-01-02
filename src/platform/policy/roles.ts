@@ -452,3 +452,148 @@ export async function wouldRemoveLastAdmin(
     .execute();
   return new Set(held.map((h) => h.permission)).size < ADMIN_PERMISSIONS.length;
 }
+
+// ---- custom roles: edit, and moving a role's holders to another before it is deleted (M15-DEL3; PADR-107 point 10) ---------
+
+/**
+ * Changes a role's name and/or its whole set of permissions. The rules of addPermissionToRole and removePermissionFromRole,
+ * checked for EVERY change before anything is written, so a denial leaves the role as it was: `roles.manage`; not the
+ * locked system role; the caller holds each permission given or taken (tenant-wide); not a role the caller holds itself
+ * (a rename alone is allowed: it changes nobody's access); a field-visibility tier or a permission a service client may
+ * never have (CLIENT_FORBIDDEN_PERMISSIONS) is not added to a role a client holds. A denial is audited and returned (return
+ * it, do not throw). The caller checked that the role is the tenant's, the name is free and every key is in the catalogue;
+ * the last-admin guard is the caller's too (it compares before and after).
+ */
+export async function editRole(
+  c: RoleCtx,
+  roleId: string,
+  change: { name?: string; permissions?: readonly string[] },
+): Promise<RoleDecision & { added?: string[]; removed?: string[] }> {
+  const role = { kind: 'role', id: roleId } as const;
+  if (!c.actorGrants.has('roles.manage')) return deny(c, 'not_allowed', 'edit_role', [], role);
+  if (await isSystemRole(c.tx, roleId)) return deny(c, 'not_allowed', 'edit_system_role', [], role);
+  if (change.name === TENANT_ADMIN_ROLE) return deny(c, 'not_allowed', 'edit_role_reserved_name', [], role);
+  let added: string[] = [];
+  let removed: string[] = [];
+  if (change.permissions !== undefined) {
+    for (const p of change.permissions) if (!c.catalogue.has(p)) throw new Error(`unknown permission "${p}"`);
+    await lockRoles(c.tx, [roleId]);
+    const current = new Set(await permissionsOf(c.tx, roleId));
+    const wanted = new Set(change.permissions);
+    added = [...wanted].filter((p) => !current.has(p)).sort();
+    removed = [...current].filter((p) => !wanted.has(p)).sort();
+    const touched = [...added, ...removed];
+    if (touched.length > 0) {
+      if (touched.some((p) => !c.actorGrants.has(p)))
+        return deny(c, 'escalation', 'edit_role', touched, role);
+      if (await holdsRole(c, roleId)) return deny(c, 'self_assign', 'edit_role', touched, role);
+      if (added.some((p) => isTier(p) || CLIENT_NEVER.has(p)) && (await aClientHolds(c.tx, roleId)))
+        return deny(c, 'not_allowed', 'add_permission_to_client_role', added, role);
+    }
+  }
+  if (change.name !== undefined)
+    await c.tx.db.updateTable('iam.role').set({ name: change.name }).where('id', '=', roleId).execute();
+  if (added.length > 0)
+    await c.tx.db
+      .insertInto('iam.role_permission')
+      .values(added.map((permission) => ({ role_id: roleId, permission })))
+      .onConflict((oc) => oc.doNothing())
+      .execute();
+  if (removed.length > 0)
+    await c.tx.db
+      .deleteFrom('iam.role_permission')
+      .where('role_id', '=', roleId)
+      .where('permission', 'in', removed)
+      .execute();
+  for (const p of added) await auditPermissionChange(c, roleId, p, true);
+  for (const p of removed) await auditPermissionChange(c, roleId, p, false);
+  return { ok: true, added, removed };
+}
+
+/**
+ * May the caller move every holder of `fromId` to `toId` (a role's "move and delete")? Per assignment, in its own scope: the
+ * mirror rule for what goes (the caller could give `fromId` there) and the escalation rule for what comes (the caller could
+ * give `toId` there, never to itself; a tier, an admin role or a permission a client may never have is not given to a client;
+ * a role made for programs is not given to a person). Expired assignments are moved too and checked the same. The first
+ * denial is audited with the role as its entity and returned (return it, do not throw). Writes nothing on success.
+ */
+export async function moveHoldersDecision(c: RoleCtx, fromId: string, toId: string): Promise<RoleDecision> {
+  const rows = await c.tx.db
+    .selectFrom('iam.role_assignment')
+    .select(['membership_id', 'service_client_id', 'scope_type', 'location_id'])
+    .where('role_id', '=', fromId)
+    .orderBy('id')
+    .execute();
+  if (rows.length === 0) return { ok: true };
+  if (!ROLE_ASSIGN_PERMISSIONS.some((p) => c.actorGrants.has(p)))
+    return deny(c, 'not_allowed', 'move_role_holders', [], { kind: 'role', id: fromId });
+  if (rows.some((r) => r.service_client_id !== null)) await lockRoles(c.tx, [fromId, toId]);
+  const goes = await permissionsOf(c.tx, fromId);
+  const comes = await permissionsOf(c.tx, toId);
+  const toSystem = await isSystemRole(c.tx, toId);
+  for (const r of rows) {
+    const target: Actor =
+      r.membership_id !== null
+        ? { kind: 'membership', id: r.membership_id }
+        : { kind: 'service_client', id: r.service_client_id as string };
+    const scope: GrantScope =
+      r.scope_type === 'location' && r.location_id
+        ? { type: 'location', locationId: r.location_id }
+        : r.scope_type === 'treating_doctor'
+          ? { type: 'treating_doctor' }
+          : { type: 'tenant' };
+    const denial =
+      (await assignDenial(c, target, goes, scope)) ??
+      (await giveDenial(c, target, toId, comes, scope)) ??
+      (target.kind === 'service_client' && (toSystem || comes.some((p) => CLIENT_NEVER.has(p)))
+        ? 'not_allowed'
+        : null);
+    if (denial) return deny(c, denial, 'move_role_holders', comes, { kind: 'role', id: fromId });
+  }
+  return { ok: true };
+}
+
+/**
+ * Moves the holders of one kind (people or service clients) from one role to another, scope and end date kept; a holder who
+ * already has the other role in that scope, for at least as long, keeps that one. Answers how many assignments moved. The
+ * decision above comes first; this only writes (role assignments are never updated: added, then deleted).
+ */
+export async function moveRoleAssignments(
+  tx: TenantTx,
+  fromId: string,
+  toId: string,
+  holder: 'membership' | 'service_client',
+): Promise<number> {
+  const col = sql.ref(holder === 'membership' ? 'membership_id' : 'service_client_id');
+  await sql`
+    insert into iam.role_assignment (membership_id, service_client_id, role_id, scope_type, location_id, expires_at)
+    select a.membership_id, a.service_client_id, ${toId}, a.scope_type, a.location_id, a.expires_at
+      from iam.role_assignment a
+     where a.role_id = ${fromId} and a.${col} is not null
+       and not exists (
+         select 1 from iam.role_assignment b
+          where b.role_id = ${toId} and b.${col} = a.${col} and b.scope_type = a.scope_type
+            and b.location_id is not distinct from a.location_id
+            and (b.expires_at is null or (a.expires_at is not null and b.expires_at >= a.expires_at)))
+     order by a.id`.execute(tx.db);
+  const gone = await sql`
+    delete from iam.role_assignment where role_id = ${fromId} and ${col} is not null`.execute(tx.db);
+  return Number(gone.numAffectedRows ?? 0n);
+}
+
+/** How many active, unexpired staff Memberships hold both admin permissions tenant-wide (the last-admin guard's count). */
+export async function tenantAdminCount(tx: TenantTx, now: Date): Promise<number> {
+  const r = await sql<{ n: number }>`
+    select count(*)::int as n from (
+      select m.id
+        from iam.membership m
+        join iam.role_assignment a on a.membership_id = m.id and a.tenant_id = m.tenant_id
+        join iam.role_permission p on p.role_id = a.role_id and p.tenant_id = a.tenant_id
+       where m.kind = 'staff' and m.status = 'active' and m.removed_at is null
+         and (m.expires_at is null or m.expires_at > ${now})
+         and a.scope_type = 'tenant' and (a.expires_at is null or a.expires_at > ${now})
+         and p.permission in (${sql.join([...ADMIN_PERMISSIONS])})
+       group by m.id
+      having count(distinct p.permission) = ${ADMIN_PERMISSIONS.length}) x`.execute(tx.db);
+  return r.rows[0]?.n ?? 0;
+}

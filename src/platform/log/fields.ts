@@ -18,6 +18,28 @@ export const LOG_FIELDS = {
   ref_id: 'string',
   worker_id: 'string',
   reason_code: 'string',
+  // M15-S2: an operator console change of a Unite API host (ops.unite_host_changed). The operator is an id; the origins are
+  // Unite's own https origins (checked against Unite's domains before they are stored) or 'none': never personal data
+  operator_id: 'string',
+  unite_environment: 'string',
+  unite_old_origin: 'string',
+  unite_new_origin: 'string',
+  /** the correlation id (a uuid) of the operator activity rows the line belongs to (platform.operator_action) */
+  ops_action_id: 'string',
+  // M15-S4: why a step failed, as a code only: a mail sender code (EAUTH, ETLS, ... from mailErrorCode), a PostgreSQL
+  // SQLSTATE, a known error class name or an OpsProblem code. Never an error message (it can hold an address or a name)
+  cause_code: 'string',
+  /** M15-S4: the name of the step that failed (an operator activity step such as 'tenant' or 'invite'), a fixed word */
+  step: 'string',
+  // M15-IX-11 (PADR-110, PADR-054 F): one call of the AI gateway. The provider and the job are fixed words; the model is the
+  // vendor's model code, checked against a code pattern before it is logged ('other' when it does not fit); the status class
+  // is 2xx/4xx/5xx/timeout/network; the token counts are numbers. Never a key, a prompt or an output
+  ai_provider: 'string',
+  ai_model: 'string',
+  ai_job: 'string',
+  status_class: 'string',
+  tokens_in: 'number',
+  tokens_out: 'number',
 } as const;
 
 export type LogFieldName = keyof typeof LOG_FIELDS;

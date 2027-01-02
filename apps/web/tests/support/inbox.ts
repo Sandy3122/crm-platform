@@ -14,15 +14,22 @@ import {
   json,
   message,
   page1,
+  refuse,
   template,
 } from './synthetic';
 
 type S = components['schemas'];
 
 export const NOW = new Date(INBOX_NOW);
+const C1_ID = inboxId('conversation', 1);
 /** The signed-in member (the API names no "me": see the report, a contract gap for "Assign to me"). */
 export const ME = inboxId('membership', 1);
 export const COLLEAGUE = inboxId('membership', 2);
+/** The folder counts the scene answers (GET /v1/conversations/counts): one number per folder, and the cap. */
+export const COUNTS: S['ConversationCounts'] = { unassigned: 197, mine: 3, mentions: 0, pinned: 2, open: 240, resolved: 12, cap: 999 };
+/** The business's chat tags: one live, one retired (a retired tag is never offered as a filter). */
+export const TAG_FOLLOW_UP = '01900000-0000-7000-8000-e40000000001';
+export const TAG_OLD = '01900000-0000-7000-8000-e40000000002';
 export const UUID_V = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** A browser the way the calendar specs open one: Dubai, a fixed clock, no animation, optionally dark, Arabic or narrow. */
@@ -68,11 +75,18 @@ export interface SceneOpts {
   create?: Answer[];
   /** replaces the whole list answer */
   list?: Answer;
+  /** the chat's notes (M15-IX group B; default none) and replies to the 1st, 2nd... note written */
+  notes?: S['ConversationNote'][];
+  addNote?: Answer[];
+  /** the quick replies (default none) */
+  quickReplies?: S['QuickReply'][];
+  /** replies to the 1st, 2nd... upload */
+  upload?: Answer[];
 }
 
 const written = (n: number): Answer => json({ id: inboxId('conversation', 1), version: n });
 
-/** What the server does with the list filters, so a tab can show a true empty state. */
+/** What the server does with the list filters (Held and Needs reply are flags), so a folder can show a true empty state. */
 function serverList(rows: S['Conversation'][]): Answer & { urls: URL[] } {
   return seen((route: Route) => {
     const q = new URL(route.request().url()).searchParams;
@@ -81,7 +95,26 @@ function serverList(rows: S['Conversation'][]): Answer & { urls: URL[] } {
       .filter((r) => !on('mine') || r.assignee_membership_id === ME)
       .filter((r) => !on('unassigned') || r.assignee_membership_id == null)
       .filter((r) => !on('held') || r.identity_state === 'held_for_staff')
-      .filter((r) => !on('needs_reply') || r.needs_reply === true);
+      .filter((r) => !on('needs_reply') || r.needs_reply === true)
+      .filter((r) => {
+        switch (q.get('folder')) {
+          case 'mine':
+            return r.status !== 'closed' && r.assignee_membership_id === ME;
+          case 'unassigned':
+            return r.status !== 'closed' && r.assignee_membership_id == null;
+          case 'mentions':
+            return false;
+          case 'pinned':
+            return r.pinned === true;
+          case 'open':
+            return r.status !== 'closed';
+          case 'resolved':
+            return r.status === 'closed';
+          default:
+            return true;
+        }
+      })
+      .filter((r) => !q.get('tag_id') || (r.tag_ids ?? []).includes(q.get('tag_id') ?? ''));
     return page1(out)(route);
   });
 }
@@ -119,6 +152,24 @@ export function inboxScene(opts: SceneOpts = {}) {
     }),
   );
   const bookings = recordWrites(byMethod({ GET: page1([]), POST: json(BOOKED, 201) }), opts.create);
+  const assignable = seen(
+    json({
+      people: [
+        { id: ME, display_name: 'test.me@example.invalid' },
+        { id: COLLEAGUE, display_name: 'test.colleague@example.invalid' },
+      ],
+      teams: [],
+    }),
+  );
+  const counts = seen(json(COUNTS));
+  // group B: the chat's notes and their writes, the mention mark, quick replies and uploads (nothing by default)
+  const notes = recordWrites(byMethod({ GET: json({ data: opts.notes ?? [], next_cursor: null }), POST: json({ id: inboxId('message', 701) }, 201) }), opts.addNote);
+  const noteOne = recordWrites(byMethod({ PUT: json({ id: inboxId('message', 701) }), DELETE: (route) => route.fulfill({ status: 204 }) }));
+  const mentionsRead = recordWrites((route) => route.fulfill({ status: 204 }));
+  const upload = recordWrites(
+    json({ id: inboxId('message', 801), conversation_id: C1_ID, kind: 'image', mime: 'image/png', bytes: 70, created_at: INBOX_NOW }, 201),
+    opts.upload,
+  );
   const handlers: Record<string, Answer> = {
     '/v1/conversations': opts.list ?? list,
     '/v1/conversations/:id': detail,
@@ -130,10 +181,25 @@ export function inboxScene(opts: SceneOpts = {}) {
     '/v1/conversations/:id/resolve': resolve,
     '/v1/conversations/:id/reopen': reopen,
     '/v1/conversations/:id/resolve-hold': resolveHold,
-    '/v1/members': page1([
-      { id: ME, status: 'active', created_at: '2030-01-01T00:00:00.000Z', removed_at: null, etag: '"1"', email: 'test.me@example.invalid', role_assignments: [] },
-      { id: COLLEAGUE, status: 'active', created_at: '2030-01-01T00:00:00.000Z', removed_at: null, etag: '"1"', email: 'test.colleague@example.invalid', role_assignments: [] },
-    ]),
+    // the person at the desk holds conversations.manage but NOT members.manage: the member list is refused, and "Assign to…"
+    // reads who the thread can be given to from its own assignable route (the owner's point: a salesperson can assign)
+    '/v1/members': refuse(403, 'forbidden', 'Forbidden'),
+    '/v1/conversations/:id/assignable': assignable,
+    // the session names the signed-in person's membership (who wrote a note, who is left out of the mention list)
+    '/v1/auth/session': (route) =>
+      route.request().method() === 'GET' ? json({ ...SESSION, membership_id: ME })(route) : route.fallback(),
+    '/v1/conversations/counts': counts,
+    '/v1/conversations/:id/notes': notes,
+    '/v1/conversations/:id/notes/:id': noteOne,
+    '/v1/conversations/:id/mentions/read': mentionsRead,
+    '/v1/conversations/:id/attachments': upload,
+    '/v1/quick-replies': json({ data: opts.quickReplies ?? [] }),
+    '/v1/conversation-tags': json({
+      data: [
+        { id: TAG_FOLLOW_UP, label: 'Follow up', retired: false },
+        { id: TAG_OLD, label: 'Old campaign', retired: true },
+      ],
+    }),
     '/v1/contacts/:id': (route) => {
       const n = Number(new URL(route.request().url()).pathname.slice(-10));
       return json(contact(n))(route);
@@ -157,6 +223,12 @@ export function inboxScene(opts: SceneOpts = {}) {
     resolveHold,
     search,
     bookings,
+    assignable,
+    counts,
+    notes,
+    noteOne,
+    mentionsRead,
+    upload,
     detailReads,
     setVersion: (cid: string, v: number) => versions.set(cid, v),
     handlers,
@@ -248,4 +320,17 @@ export async function indexedDbText(page: Page): Promise<string> {
 
 /** The thread pane and the list pane (data-pane hooks, see the header of inbox.spec.ts). */
 export const listPane = (page: Page) => page.locator('[data-pane="list"]');
+/** The folder column (a listbox, drawn while no thread squeezes it) and one of its folders or chat tags, by its name. */
+export const folderColumn = (page: Page) => page.getByRole('listbox', { name: 'Folders' });
+export const folderOption = (page: Page, name: string) =>
+  folderColumn(page).getByRole('option', { name: new RegExp(`^${name}`) });
+/** Open a folder or chat tag from whichever look is drawn: the column, or the compact menu at the top of the list pane. */
+export async function chooseFolder(page: Page, name: string): Promise<void> {
+  if (await folderColumn(page).isVisible()) {
+    await folderOption(page, name).click();
+    return;
+  }
+  await listPane(page).locator('[data-action="folder-menu"]').click();
+  await page.getByRole('menu', { name: 'Folders' }).getByRole('menuitemradio', { name: new RegExp(`^${name}`) }).click();
+}
 export const threadPane = (page: Page) => page.locator('[data-pane="thread"]');

@@ -374,6 +374,8 @@ export interface AdResultTable {
   target: ColumnType<string, string, never>;
   event: AdRuleEventColumn;
   stage_id: string | null;
+  /** M15-DEL2 (PADR-107): the deleted stage's name (null while the stage exists) */
+  stage_label: ColumnType<string | null, string | null | undefined, string | null>;
   rule_id: string | null;
   occurred_at: Timestamp;
   event_id: string | null;
@@ -605,7 +607,8 @@ export interface WorkItemTable {
 }
 
 export type Origin = 'user' | 'integration' | 'automation' | 'assistant' | 'sync' | 'system';
-export type FeedOrigin = Origin | 'restore' | 'migration' | 'import' | 'parameter_change';
+// M15-DEL1 (PADR-107): `settings_move`, the records a "move and delete" of a setting moved (feed only, no event, no webhook)
+export type FeedOrigin = Origin | 'restore' | 'migration' | 'import' | 'parameter_change' | 'settings_move';
 
 export interface NotificationTypeTable {
   tenant_id: TenantId;
@@ -936,10 +939,37 @@ export interface OperatorLookReadTable {
   path_ids: ColumnType<string[], string[] | undefined, string[]>;
 }
 
-/** M17-20 (PADR-102): a platform-wide number an owner sets in the operator console (no row = the deployment setting) */
+// M15-IX-11 (PADR-110): the AI switches of the operator console, whole numbers 1 = on, 0 = off (src/platform/ai/platform-switches.ts);
+// no migration: the table takes any name of its pattern
+type PlatformSettingName =
+  | 'signup_daily_cap'
+  | 'unite_sandbox_url'
+  | 'unite_production_url'
+  // M15-IX group B (PADR-111 point 3): the media link's minutes and fetches
+  | 'media_link_minutes'
+  | 'media_link_fetches'
+  // M15-IX-5 (PADR-109 point 6): the inbox search's message-text window and minimum length
+  | 'inbox_search_window_days'
+  | 'inbox_search_min_chars'
+  // M15-IX group C (PADR-110): the platform-wide AI switch and the switch of each provider
+  | 'ai_platform_enabled'
+  | 'ai_provider_anthropic'
+  | 'ai_provider_openai'
+  | 'ai_provider_gemini'
+  | 'ai_provider_openrouter'
+  // M15-IX group C (PADR-110 point 10): the automatic replies' vendor calls per business and minute
+  | 'ai_auto_reply_per_minute';
+
+/**
+ * M17-20 (PADR-102): a platform-wide setting an owner sets in the operator console (no row = the deployment setting): a number,
+ * or from M15-S2 a short text
+ */
 export interface PlatformSettingTable {
-  name: ColumnType<'signup_daily_cap', 'signup_daily_cap', never>;
-  value_int: number;
+  name: ColumnType<PlatformSettingName, PlatformSettingName, never>;
+  /** a number setting; null on a text setting (M15-S2: exactly one of the two is set) */
+  value_int: number | null;
+  /** M15-S2 (schema 107): a text setting, an https origin (the Unite API hosts); absent on schema 106 */
+  value_text: ColumnType<string | null, string | null | undefined, string | null>;
   changed_at: Timestamp;
   changed_by: string;
 }
@@ -1528,7 +1558,10 @@ export interface WorkflowRunFactView {
 export interface WorkflowRunTable {
   tenant_id: TenantId;
   id: Generated<string>;
-  workflow_id: string;
+  /** M15-DEL1 (PADR-107): null once the automation was deleted; the run then keeps its name in `workflow_name` */
+  workflow_id: ColumnType<string | null, string, string | null>;
+  /** M15-DEL1: the deleted automation's name, written by the delete helper (null while the automation exists) */
+  workflow_name: ColumnType<string | null, string | null | undefined, string | null>;
   workflow_version: number;
   entity_type: string;
   entity_id: string;
@@ -1770,6 +1803,8 @@ export interface BookingTable {
   version: Generated<number>;
   created_at: Generated<Date>;
   updated_at: Timestamp;
+  /** M15-DEL1 (PADR-107): a past booking moved off a deleted Location keeps that Location's name here (null otherwise) */
+  location_name: ColumnType<string | null, string | null | undefined, string | null>;
 }
 
 export interface BookingResourceTable {
@@ -1863,7 +1898,13 @@ export interface InboxTable {
    * M5-06: what a processed lead made (`created`, `erased`), or `dismissed` by staff (M16-05); null for other entries. A
    * `lead_webhook` entry is never processed without one (CHECK).
    */
-  lead_outcome: Generated<'created' | 'erased' | 'dismissed' | null>;
+  lead_outcome: Generated<'created' | 'erased' | 'dismissed' | 'already_here' | 'linked' | null>;
+  /** M15-L1 (schema 109): the lead it made or joined; read and written only after leadLogReady */
+  inquiry_id: Generated<string | null>;
+  /** M15-L1: the customer was made for this attempt */
+  contact_new: Generated<boolean | null>;
+  /** M15-L1: the field names that arrived, each with where it went (never a value; a personal-looking name is never stored) */
+  placement: ColumnType<unknown, string | null | undefined, string | null>;
   /** M16-05a: SHA-256 of a webhook delivery's body, for the duplicate rule; cleared after 24 hours */
   body_hash: Generated<Buffer | null>;
   payload: Generated<unknown>;
@@ -1871,6 +1912,16 @@ export interface InboxTable {
   processed: Generated<boolean>;
   processed_at: Timestamp | null;
   source: Generated<'webhook' | 'sweep' | 'hosted_form'>;
+}
+
+/** M15-L2 (schema 109): attempts refused or dropped before an inbox row existed, per owner, reason and hour. Counts only. */
+export interface IntakeCountTable {
+  tenant_id: TenantId;
+  owner_kind: 'hosted_form' | 'lead_source';
+  owner_id: string;
+  reason: string;
+  hour: Timestamp;
+  count: number;
 }
 
 export interface WhatsAppConnectionTable {
@@ -2050,7 +2101,10 @@ export interface MessageAttemptTable {
   tenant_id: TenantId;
   id: string;
   connection_id: ColumnType<string, string, never>;
-  location_id: ColumnType<string | null, string | null | undefined, never>;
+  /** null once the Location was deleted (M15-DEL1, PADR-107): `location_name` then keeps its name */
+  location_id: ColumnType<string | null, string | null | undefined, null>;
+  /** M15-DEL1: the deleted Location's name, written by the delete helper (null while the Location exists) */
+  location_name: ColumnType<string | null, string | null | undefined, string | null>;
   booking_id: ColumnType<string | null, string | null | undefined, never>;
   template_id: ColumnType<string | null, string | null | undefined, never>;
   category: ColumnType<
@@ -2086,6 +2140,19 @@ export interface MessageAttemptTable {
 }
 
 /** The recipient and content of a queued send, kept out of the work item and the attempt row (000039, M4-07). */
+/** PADR-111 (schema 115): the short-lived link a provider fetches a staff file through; the token's SHA-256 only */
+export interface MediaLinkTable {
+  tenant_id: TenantId;
+  id: ColumnType<string, string | undefined, never>;
+  token_digest: ColumnType<string, string, never>;
+  file_key: ColumnType<string, string, never>;
+  mime: ColumnType<string, string, never>;
+  expires_at: ColumnType<Date, Date | string, never>;
+  fetches: ColumnType<number, number | undefined, number>;
+  max_fetches: ColumnType<number, number, never>;
+  created_at: ColumnType<Date, Date | string, never>;
+}
+
 export interface MessageOutboxTable {
   tenant_id: TenantId;
   attempt_id: string;
@@ -2235,6 +2302,32 @@ export interface InboundWebsiteTable {
   version: Generated<number>;
   created_at: ColumnType<Date, Date, never>;
   updated_at: Date;
+  // M15-S7 (schema 108): the WhatsApp mode, the business's numbers, where the site's own visitor id is read and its pattern,
+  // and the live check's two times
+  whatsapp_mode: Generated<'marked' | 'auto' | 'site_id'>;
+  whatsapp_numbers: Generated<string[]>;
+  site_id_source: ColumnType<
+    'local_storage' | 'session_storage' | 'cookie' | 'global' | null,
+    'local_storage' | 'session_storage' | 'cookie' | 'global' | null | undefined,
+    'local_storage' | 'session_storage' | 'cookie' | 'global' | null
+  >;
+  site_id_name: ColumnType<string | null, string | null | undefined, string | null>;
+  site_id_pattern: ColumnType<string | null, string | null | undefined, string | null>;
+  last_whatsapp_click_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+  last_whatsapp_match_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+  last_whatsapp_refused_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+}
+
+/** M15-S7: a click on a WhatsApp link of a website in `site_id` mode, kept at most 7 days under the fingerprint of (website,
+ * site's own id); never the id itself. Insert and delete, never update */
+export interface WhatsAppSiteVisitTable {
+  tenant_id: TenantId;
+  id: ColumnType<string, string | undefined, never>;
+  website_id: ColumnType<string, string, never>;
+  id_hash: ColumnType<Buffer, Buffer, never>;
+  visit: ColumnType<unknown, string, never>;
+  created_at: ColumnType<Date, Date | undefined, never>;
+  expires_at: ColumnType<Date, Date, never>;
 }
 
 /** M16-06: a tap on a marked WhatsApp link, kept at most 7 days; the code's hash only. Insert and delete, never update */
@@ -2389,7 +2482,9 @@ export interface InquiryFirstTouchTable {
   inquiry_id: ColumnType<string, string, never>;
   provenance: ColumnType<string, string, never>;
   source_category: ColumnType<SourceCategory, SourceCategory, never>;
-  source_id: ColumnType<string | null, string | null, never>;
+  /** null once the source was deleted (M15-DEL2, PADR-107); `source_label` then keeps its name (a guard trigger) */
+  source_id: ColumnType<string | null, string | null, null>;
+  source_label: ColumnType<string | null, string | null | undefined, string | null>;
   campaign_id: ColumnType<string | null, string | null, never>;
   adset_id: ColumnType<string | null, string | null, never>;
   ad_id: ColumnType<string | null, string | null, never>;
@@ -2400,6 +2495,10 @@ export interface InquiryFirstTouchTable {
   captured_at: ColumnType<Date, Date | string, never>;
   /** M16-08f F2a (schema 96): how the person's request came in; written by lead intake only, once; null for every other lead */
   request_channel: ColumnType<RequestChannel | null, RequestChannel | null | undefined, never>;
+  /** M15-S111 (schema 111): the Meta campaign, ad set and ad names of a lead ad's lead, 1-400 characters; written once by lead intake */
+  campaign_name: ColumnType<string | null, string | null | undefined, never>;
+  adset_name: ColumnType<string | null, string | null | undefined, never>;
+  ad_name: ColumnType<string | null, string | null | undefined, never>;
 }
 
 export interface InquiryFirstTouchIdentifierTable {
@@ -2427,6 +2526,16 @@ export interface InquiryFirstTouchIdentifierTable {
   // M16-08d B6 (migration 000097): the names of the click ids the Lead ever held (codes, never an id), sorted. Set by triggers,
   // names only added; null: a row from before 000097 or an older export (the age rule applies). Erased with the row.
   had_click_ids: ColumnType<string[] | null, string[] | null | undefined, string[] | null>;
+  // M15-S7 (schema 108): the site's own visitor id and the WhatsApp code that brought the Lead (filled or emptied, never
+  // changed), and its New / Returning label, written with the Lead and afterwards only emptied (a trigger)
+  site_visitor_id: ColumnType<string | null, string | null | undefined, string | null>;
+  whatsapp_ref: ColumnType<string | null, string | null | undefined, string | null>;
+  returning_kind: ColumnType<
+    'new' | 'known_number' | 'same_visitor' | null,
+    'new' | 'known_number' | 'same_visitor' | null | undefined,
+    null
+  >;
+  same_visitor_lead_id: ColumnType<string | null, string | null | undefined, null>;
 }
 
 /** M16-02: the first or the latest touch of the visit that made a Lead; insert only */
@@ -2539,11 +2648,16 @@ export interface InquiryStageChangeTable {
   tenant_id: TenantId;
   id: ColumnType<string, string | undefined, never>;
   inquiry_id: ColumnType<string, string, never>;
-  from_stage_id: ColumnType<string | null, string | null, never>;
-  to_stage_id: ColumnType<string, string, never>;
+  /** M15-DEL2 (PADR-107): null once the stage was deleted; `from_stage_label` then keeps its name */
+  from_stage_id: ColumnType<string | null, string | null, null>;
+  /** null once the stage was deleted (M15-DEL2); `to_stage_label` then keeps its name */
+  to_stage_id: ColumnType<string | null, string, null>;
+  from_stage_label: ColumnType<string | null, string | null | undefined, string | null>;
+  to_stage_label: ColumnType<string | null, string | null | undefined, string | null>;
   outcome: ColumnType<InquiryOutcome, InquiryOutcome, never>;
   outcome_reason: ColumnType<InquiryOutcomeReason | null, InquiryOutcomeReason | null, never>;
-  lost_reason_id: ColumnType<string | null, string | null, never>;
+  lost_reason_id: ColumnType<string | null, string | null, null>;
+  lost_reason_label: ColumnType<string | null, string | null | undefined, string | null>;
   rule_version: ColumnType<number | null, number | null, never>;
   rule_value: ColumnType<number | null, number | null, never>;
   origin: ColumnType<FeedOrigin, FeedOrigin, never>;
@@ -2557,8 +2671,12 @@ export interface InquiryReferrerChangeTable {
   tenant_id: TenantId;
   id: ColumnType<string, string | undefined, never>;
   inquiry_id: ColumnType<string, string, never>;
-  from_referrer_id: ColumnType<string | null, string | null, never>;
-  to_referrer_id: ColumnType<string | null, string | null, never>;
+  /** null once the Referrer was deleted (M15-DEL2, PADR-107); `from_referrer_party` then says who it was */
+  from_referrer_id: ColumnType<string | null, string | null, null>;
+  to_referrer_id: ColumnType<string | null, string | null, null>;
+  /** `contact:<id>` or `company:<id>` of a deleted Referrer, never a name: the name is read live */
+  from_referrer_party: ColumnType<string | null, string | null | undefined, string | null>;
+  to_referrer_party: ColumnType<string | null, string | null | undefined, string | null>;
   origin: ColumnType<FeedOrigin, FeedOrigin, never>;
   membership_id: ColumnType<string | null, string | null, never>;
   changed_at: ColumnType<Date, Date | string, never>;
@@ -2642,8 +2760,11 @@ export interface BulkJobTable {
   tenant_id: TenantId;
   id: ColumnType<string, string | undefined, never>;
   state: BulkJobState;
-  stage_id: ColumnType<string, string, never>;
-  lost_reason_id: ColumnType<string | null, string | null | undefined, never>;
+  /** null once the stage was deleted (M15-DEL2, PADR-107; only a finished job): `stage_label` keeps its name */
+  stage_id: ColumnType<string | null, string, null>;
+  lost_reason_id: ColumnType<string | null, string | null | undefined, null>;
+  stage_label: ColumnType<string | null, string | null | undefined, string | null>;
+  lost_reason_label: ColumnType<string | null, string | null | undefined, string | null>;
   ids: ColumnType<string[], string[], never>;
   planned: ColumnType<number, number, never>;
   changed: ColumnType<number, number | undefined, number>;
@@ -2713,9 +2834,125 @@ export interface ConversationTable {
   status: Generated<ConversationStatus>;
   /** the staff member the thread is assigned to (M4-08); composite key to iam.membership */
   assignee_membership_id: ColumnType<string | null, string | null | undefined, string | null>;
+  /** M15-IX (schema 114): the team the thread is given to; read through selectAll, written only after inboxReady */
+  assignee_team_id: ColumnType<string | null, string | null | undefined, string | null>;
   version: Generated<number>;
   created_at: ColumnType<Date, Date | string, never>;
   updated_at: Timestamp;
+}
+
+// M15-IX (schema 114): the inbox's teams, pins, chat tags and automatic sharing. Read and written only after inboxReady.
+export interface TeamTable {
+  tenant_id: TenantId;
+  id: ColumnType<string, string | undefined, never>;
+  name: string;
+  version: Generated<number>;
+  created_at: ColumnType<Date, Date | string, never>;
+  updated_at: Timestamp;
+}
+
+export interface TeamMemberTable {
+  tenant_id: TenantId;
+  team_id: ColumnType<string, string, never>;
+  membership_id: ColumnType<string, string, never>;
+  added_at: ColumnType<Date, Date | string, never>;
+}
+
+export interface ConversationPinTable {
+  tenant_id: TenantId;
+  membership_id: ColumnType<string, string, never>;
+  conversation_id: ColumnType<string, string, never>;
+  pinned_at: ColumnType<Date, Date | string, never>;
+}
+
+export interface ChatTagTable {
+  tenant_id: TenantId;
+  id: ColumnType<string, string | undefined, never>;
+  label: string;
+  retired: Generated<boolean>;
+  created_at: ColumnType<Date, Date | string, never>;
+  updated_at: Timestamp;
+}
+
+export interface ConversationTagTable {
+  tenant_id: TenantId;
+  conversation_id: ColumnType<string, string, never>;
+  tag_id: ColumnType<string, string, never>;
+  added_at: ColumnType<Date, Date | string, never>;
+}
+
+export type AutoAssignMode = 'off' | 'round_robin';
+
+export interface AutoAssignRuleTable {
+  tenant_id: TenantId;
+  location_id: ColumnType<string, string, never>;
+  mode: AutoAssignMode;
+  team_id: string | null;
+  updated_at: Timestamp;
+}
+
+export interface AgentAvailabilityTable {
+  tenant_id: TenantId;
+  membership_id: ColumnType<string, string, never>;
+  available: boolean;
+  updated_at: Timestamp;
+}
+
+/** A person's last automatic turn per Location (M15-IX): the rotation's order, written with each automatic assignment. */
+export interface AutoAssignTurnTable {
+  tenant_id: TenantId;
+  location_id: ColumnType<string, string, never>;
+  membership_id: ColumnType<string, string, never>;
+  last_at: Timestamp;
+  turns: ColumnType<number, number | undefined, number>;
+}
+
+// M15-IX group B (schema 115): notes, mentions, quick replies and staff uploads. Read and written only after notesReady.
+export interface NoteTable {
+  tenant_id: TenantId;
+  id: ColumnType<string, string | undefined, never>;
+  conversation_id: ColumnType<string, string, never>;
+  author_membership_id: ColumnType<string, string, never>;
+  /** staff's words (personal data like a message body); null once deleted or erased */
+  body: ColumnType<string | null, string, string | null>;
+  created_at: ColumnType<Date, Date | string, never>;
+  edited_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  deleted_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+}
+
+export interface NoteMentionTable {
+  tenant_id: TenantId;
+  note_id: ColumnType<string, string, never>;
+  membership_id: ColumnType<string, string, never>;
+  conversation_id: ColumnType<string, string, never>;
+  created_at: ColumnType<Date, Date | string, never>;
+  read_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+}
+
+export interface QuickReplyTable {
+  tenant_id: TenantId;
+  id: ColumnType<string, string | undefined, never>;
+  location_id: ColumnType<string | null, string | null | undefined, string | null>;
+  shortcut: string;
+  body: string;
+  created_by: ColumnType<string | null, string | null | undefined, never>;
+  version: Generated<number>;
+  created_at: ColumnType<Date, Date | string, never>;
+  updated_at: Timestamp;
+}
+
+export type AttachmentKind = 'image' | 'video' | 'audio' | 'document';
+
+/** A staff upload not sent yet; its id becomes the message's id (M15-IX group B, PADR-111) */
+export interface AttachmentTable {
+  tenant_id: TenantId;
+  id: ColumnType<string, string, never>;
+  conversation_id: ColumnType<string, string, never>;
+  uploaded_by: ColumnType<string, string, never>;
+  content_kind: ColumnType<AttachmentKind, AttachmentKind, never>;
+  mime: ColumnType<string, string, never>;
+  bytes: ColumnType<number, number, never>;
+  created_at: ColumnType<Date, Date | string, never>;
 }
 
 export interface ConversationIdentifierTable {
@@ -2731,6 +2968,9 @@ export interface ConversationIdentifierTable {
   clicked_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
   wa_ad_id: ColumnType<string | null, string | null | undefined, string | null>;
   wa_ad_type: ColumnType<string | null, string | null | undefined, string | null>;
+  // M15-S7 (schema 108): the site's own visitor id a message matched, and the code it used; filled or emptied, never changed
+  site_visitor_id: ColumnType<string | null, string | null | undefined, string | null>;
+  whatsapp_ref: ColumnType<string | null, string | null | undefined, string | null>;
 }
 
 /** M16-06: the website visit joined to a thread; its click ids apart, always with their click time */
@@ -2741,6 +2981,8 @@ export interface ConversationVisitTable {
   click_ids: ColumnType<unknown | null, string | null | undefined, string | null>;
   clicked_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
   joined_at: ColumnType<Date, Date, Date>;
+  /** M15-S7 (schema 108): the tracking script's visitor id of the joined visit (as inquiry.touch.visitor_id) */
+  visitor_id: ColumnType<string | null, string | null | undefined, string | null>;
 }
 
 export interface MessageStubTable {
@@ -2755,7 +2997,34 @@ export interface MessageStubTable {
   created_at: ColumnType<Date, Date | string | undefined, never>;
   /** a staff reply's send attempt (inbound.message_attempt), set once on insert (M4-08 fix pass); null otherwise */
   attempt_id: ColumnType<string | null, string | null | undefined, never>;
+  /** M15-S111 (schema 111): the kind of a message that is not text, set once on insert; read and written only after mediaReady */
+  content_kind: ColumnType<MessageContentKind | null, MessageContentKind | null | undefined, never>;
+  /** M15-S111: a file's name (the customer's words, health data like the body); updated only to null, by the erasure hook */
+  attachment_name: ColumnType<string | null, string | null | undefined, null>;
+  /** M15-S111: the saved media: pending, then stored, failed or too_big (the guard); null after an erasure or for none */
+  media_status: ColumnType<MediaStatus | null, MediaStatus | null | undefined, MediaStatus | null>;
+  media_mime: ColumnType<string | null, string | null | undefined, string | null>;
+  media_bytes: ColumnType<number | null, number | null | undefined, number | null>;
+  /** the files helper's key (ids only), never the provider's link */
+  media_key: ColumnType<string | null, string | null | undefined, string | null>;
+  /**
+   * M15-IX group C (schema 116, PADR-110 point 8): the "Sent by AI" marker of an outbound message the assistant sent; set once
+   * on insert (no UPDATE grant); read and written only after aiReady
+   */
+  sent_by_ai: ColumnType<boolean, boolean | undefined, never>;
 }
+
+export type MessageContentKind =
+  | 'image'
+  | 'voice'
+  | 'audio'
+  | 'video'
+  | 'document'
+  | 'sticker'
+  | 'location'
+  | 'contacts'
+  | 'reply';
+export type MediaStatus = 'pending' | 'stored' | 'failed' | 'too_big';
 
 // M1-14: the Deal module (schema "deal"). inquiry_id and primary_contact_id are set once by the application (no
 // column grant); primary_contact_id changes only through the ON UPDATE CASCADE from inquiry.inquiry (a Contact merge).
@@ -2795,6 +3064,8 @@ export interface DealTable {
   updated_at: Timestamp;
   /** M9-11: the one product this Deal names, if any (composite key to deal.product) */
   product_id: Generated<string | null>;
+  /** M15-DEL2 (PADR-107): a won Deal keeps the deleted product's name (null otherwise) */
+  product_name: ColumnType<string | null, string | null | undefined, string | null>;
 }
 
 export interface DealPartyTable {
@@ -2831,6 +3102,90 @@ export interface DealProductTable {
   /** M9-11: raised by one on every change (If-Match) */
   version: Generated<number>;
   updated_at: Generated<Date>;
+}
+
+// M15-IX group C (schema 116, PADR-110): the schema "ai". Keys live in the secret store only (the reference here); the log holds
+// ids, codes, counts and times, never a prompt or an answer.
+export type AiProviderCode = 'anthropic' | 'openai' | 'gemini' | 'openrouter';
+export type AiJobCode = 'summary' | 'reply_draft' | 'assist' | 'auto_reply';
+
+export interface AiProviderKeyTable {
+  tenant_id: TenantId;
+  id: ColumnType<string, string | undefined, never>;
+  provider: ColumnType<AiProviderCode, AiProviderCode, never>;
+  /** the secret store's reference (never the key); kept when the key is replaced (the store rotates the value) */
+  secret_ref: ColumnType<string, string, never>;
+  key_last4: string;
+  disclosure_accepted_by: string;
+  disclosure_accepted_at: Timestamp;
+  status: 'ok' | 'invalid' | 'unchecked';
+  check_code: string | null;
+  checked_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  created_at: ColumnType<Date, Date | string, never>;
+  changed_at: Timestamp;
+  changed_by: string;
+}
+
+export interface AiJobConfigTable {
+  tenant_id: TenantId;
+  job: ColumnType<AiJobCode, AiJobCode, never>;
+  provider: AiProviderCode;
+  model: string;
+  enabled: ColumnType<boolean, boolean | undefined, boolean>;
+  model_listed: boolean | null;
+  changed_at: Timestamp;
+  changed_by: string;
+}
+
+export interface AiSettingsTable {
+  tenant_id: TenantId;
+  ai_enabled: ColumnType<boolean, boolean | undefined, boolean>;
+  disclosure: ColumnType<boolean, boolean | undefined, boolean>;
+  disclosure_text: string | null;
+  auto_reply_enabled: ColumnType<boolean, boolean | undefined, boolean>;
+  auto_reply_when: ColumnType<
+    'unassigned' | 'always',
+    'unassigned' | 'always' | undefined,
+    'unassigned' | 'always'
+  >;
+  hours_mode: ColumnType<
+    'always' | 'within' | 'outside',
+    'always' | 'within' | 'outside' | undefined,
+    'always' | 'within' | 'outside'
+  >;
+  hours_start: ColumnType<number, number | undefined, number>;
+  hours_end: ColumnType<number, number | undefined, number>;
+  hours_days: ColumnType<number[], number[] | undefined, number[]>;
+  reply_cap_per_hour: ColumnType<number, number | undefined, number>;
+  reply_cap_per_day: ColumnType<number, number | undefined, number>;
+  reply_max_length: ColumnType<number, number | undefined, number>;
+  instructions: ColumnType<string, string | undefined, string>;
+  knowledge: ColumnType<string, string | undefined, string>;
+  link_hosts: ColumnType<string[], string[] | undefined, string[]>;
+  allowed_emails: ColumnType<string[], string[] | undefined, string[]>;
+  urgent_words: ColumnType<string[], string[] | undefined, string[]>;
+  urgent_include_defaults: ColumnType<boolean, boolean | undefined, boolean>;
+  handoff_words: ColumnType<string[], string[] | undefined, string[]>;
+  handoff_include_defaults: ColumnType<boolean, boolean | undefined, boolean>;
+  forbidden_words: ColumnType<string[], string[] | undefined, string[]>;
+  version: ColumnType<number, number | undefined, number>;
+  changed_at: Timestamp;
+  changed_by: string;
+}
+
+export interface AiReplyLogTable {
+  tenant_id: TenantId;
+  id: ColumnType<string, string | undefined, never>;
+  conversation_id: ColumnType<string | null, string | null | undefined, never>;
+  requested_by: ColumnType<string | null, string | null | undefined, never>;
+  job: ColumnType<AiJobCode, AiJobCode, never>;
+  provider: ColumnType<AiProviderCode | null, AiProviderCode | null | undefined, never>;
+  model: ColumnType<string | null, string | null | undefined, never>;
+  outcome: ColumnType<string, string, never>;
+  tokens_in: ColumnType<number, number | undefined, never>;
+  tokens_out: ColumnType<number, number | undefined, never>;
+  duration_ms: ColumnType<number, number | undefined, never>;
+  at: ColumnType<Date, Date | string, never>;
 }
 
 export interface DB {
@@ -2938,6 +3293,22 @@ export interface DB {
   'conversation.conversation_identifier': ConversationIdentifierTable;
   'conversation.conversation_visit': ConversationVisitTable;
   'conversation.message_stub': MessageStubTable;
+  'conversation.team': TeamTable;
+  'conversation.team_member': TeamMemberTable;
+  'conversation.conversation_pin': ConversationPinTable;
+  'conversation.chat_tag': ChatTagTable;
+  'conversation.conversation_tag': ConversationTagTable;
+  'conversation.auto_assign_rule': AutoAssignRuleTable;
+  'conversation.agent_availability': AgentAvailabilityTable;
+  'conversation.auto_assign_turn': AutoAssignTurnTable;
+  'conversation.note': NoteTable;
+  'conversation.note_mention': NoteMentionTable;
+  'conversation.quick_reply': QuickReplyTable;
+  'conversation.attachment': AttachmentTable;
+  'ai.provider_key': AiProviderKeyTable;
+  'ai.job_config': AiJobConfigTable;
+  'ai.settings': AiSettingsTable;
+  'ai.reply_log': AiReplyLogTable;
   'deal.deal': DealTable;
   'deal.deal_party': DealPartyTable;
   'deal.subject_link': DealSubjectLinkTable;
@@ -2998,6 +3369,7 @@ export interface DB {
   'inbound.route': InboundRouteTable;
   'inbound.parked_notification': ParkedNotificationTable;
   'inbound.inbox': InboxTable;
+  'inbound.intake_count': IntakeCountTable;
   'inbound.whatsapp_connection': WhatsAppConnectionTable;
   'inbound.whatsapp_template': WhatsAppTemplateTable;
   'inbound.whatsapp_conversation': WhatsAppConversationTable;
@@ -3005,6 +3377,7 @@ export interface DB {
   'inbound.connection_location': ConnectionLocationTable;
   'inbound.message_attempt': MessageAttemptTable;
   'inbound.message_outbox': MessageOutboxTable;
+  'inbound.media_link': MediaLinkTable;
   'inbound.connection_health': ConnectionHealthTable;
   'inbound.connection_request': ConnectionRequestTable;
   'inbound.meta_page_connection': MetaPageConnectionTable;
@@ -3015,6 +3388,7 @@ export interface DB {
   'inbound.hosted_form': HostedFormTable;
   'inbound.website': InboundWebsiteTable;
   'inbound.whatsapp_tap': WhatsAppTapTable;
+  'inbound.whatsapp_site_visit': WhatsAppSiteVisitTable;
   'inbound.lead_source': LeadSourceTable;
   'inbound.form_field_map': FormFieldMapTable;
   'inbound.unmapped_answer': UnmappedAnswerTable;

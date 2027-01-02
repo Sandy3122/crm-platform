@@ -4,6 +4,8 @@
 //
 // Rules that hold for every call:
 //   * Headers `apiKey` and `apiSecret` only. The query-string variant of the send (keys in the URL) is never used.
+//   * M15-S8: an account on Gallabox's UAE servers also needs `x-region: AE` on every call (Gallabox support, 2026-12-31);
+//     the region is stored with the key pair and read with it. Every other account sends no region header.
 //   * Every answer is read through a whitelist of named fields and the raw body is dropped in the same function. The
 //     template list carries the provider's access token and password; the webhook list carries our own path token.
 //   * No error body is documented, so errors are classified by status code and never quote a body, a URL, a number or a text.
@@ -17,11 +19,19 @@ import type { SecretStore } from '../secrets/index.ts';
 import { SecretError } from '../secrets/index.ts';
 import { MessagingError } from './errors.ts';
 import { parseGallaboxTime } from './gallabox-inbound.ts';
+import {
+  makeShape,
+  type TemplateHeader,
+  type TemplateShape,
+  type TemplateUnsupported,
+  variablesIn,
+} from './template-shape.ts';
 import type {
   ChannelCapabilities,
   ChannelHealth,
   ConsentMirror,
   ContactRef,
+  GallaboxRegion,
   MessageStatus,
   MessageStatusRead,
   MessagingChannel,
@@ -42,12 +52,15 @@ const DEFAULT_TIMEOUT_MS = 15_000;
 const DIGITS = /^[1-9][0-9]{6,14}$/;
 const MAX_ANSWER_BYTES = 1_048_576; // no documented answer is larger; a bigger one is refused
 const MAX_TEXT = 4096; // WhatsApp's own limit for a text message body
+const MAX_CAPTION = 1024; // WhatsApp's own limit for a media caption
 /** WhatsApp's own limit for a quick-reply button payload. */
 const BUTTON_PAYLOAD_MAX = 128;
 
 export interface GallaboxCredentials {
   readonly apiKey: string;
   readonly apiSecret: string;
+  /** absent (a pair stored before M15-S8) reads as `default` */
+  readonly region?: GallaboxRegion;
 }
 
 export interface GallaboxOptions {
@@ -85,6 +98,50 @@ const CATEGORY: ReadonlyMap<string, TemplateCategory> = new Map([
   ['MARKETING', 'MARKETING'],
   ['AUTHENTICATION', 'AUTHENTICATION'],
 ]);
+const HEADER_FORMAT: ReadonlyMap<string, TemplateHeader> = new Map([
+  ['TEXT', 'text'],
+  ['IMAGE', 'image'],
+  ['VIDEO', 'video'],
+  ['DOCUMENT', 'document'],
+]);
+/** Buttons a template send needs no value for: a quick reply (its payload is optional), a call, a fixed link. */
+const PLAIN_BUTTONS: ReadonlySet<string> = new Set(['QUICK_REPLY', 'PHONE_NUMBER', 'URL']);
+
+/**
+ * M15-TPL-SEND: a listed template's body, variables and header, from its `components` (Gallabox's template record,
+ * Postman collection "List WhatsApp Templates", read 2027-01-02). The variables are read from the body text itself, the
+ * names Gallabox keys `bodyValues` by (its `variables` field lists the same names). A template whose send would need
+ * more than body values (a media header file, a header variable, a button with a value, a carousel) is marked so staff
+ * are told before WhatsApp refuses it. Undefined when the record carries no body.
+ */
+function shapeOf(raw: Obj): TemplateShape | undefined {
+  if (!Array.isArray(raw.components)) return undefined;
+  let body: string | undefined;
+  let header: TemplateHeader = 'none';
+  let unsupported: TemplateUnsupported | null = null;
+  const mark = (why: TemplateUnsupported) => {
+    unsupported ??= why;
+  };
+  for (const c of raw.components) {
+    if (!isObj(c)) continue;
+    const type = (str(c.type) ?? '').toUpperCase();
+    if (type === 'BODY') body = typeof c.text === 'string' ? c.text : body;
+    else if (type === 'HEADER') {
+      header = HEADER_FORMAT.get((str(c.format) ?? 'TEXT').toUpperCase()) ?? 'other';
+      if (header !== 'text') mark('media_header');
+      else if (typeof c.text === 'string' && variablesIn(c.text).length > 0) mark('header_variable');
+    } else if (type === 'BUTTONS') {
+      const buttons = Array.isArray(c.buttons) ? c.buttons : [];
+      for (const b of buttons) {
+        const kind = isObj(b) ? (str(b.type) ?? '').toUpperCase() : '';
+        const url = isObj(b) && typeof b.url === 'string' ? b.url : '';
+        if (!PLAIN_BUTTONS.has(kind) || variablesIn(url).length > 0) mark('buttons');
+      }
+    } else if (type !== 'FOOTER') mark('layout');
+  }
+  return makeShape({ body, header, sample: raw.isSystemTemplate === true, unsupported });
+}
+
 const TEMPLATE_STATUS: ReadonlyMap<string, TemplateStatus> = new Map([
   ['approved', 'APPROVED'],
   ['pending', 'PENDING'],
@@ -160,6 +217,7 @@ export function createGallaboxChannel(opts: GallaboxOptions): MessagingChannel {
       apiSecret: creds.apiSecret,
       accept: 'application/json',
     };
+    if (creds.region === 'ae') headers['x-region'] = 'AE';
     if (o.body !== undefined) headers['content-type'] = 'application/json';
 
     // ONE deadline for the whole exchange, the reading of the answer included: a provider that sends its headers and
@@ -265,16 +323,29 @@ export function createGallaboxChannel(opts: GallaboxOptions): MessagingChannel {
 
   // --- whitelist parsers: each returns new objects made only of named fields; the raw value is not kept ---------------
 
+  /**
+   * One template entry, or undefined for a malformed one (no id, name or language). M15-S5: Gallabox's documented template
+   * objects (`_id, name, language, category, status, components`) may carry no top-level `channelId` or `accountId`. The
+   * facts file (section 11) says each listed template carries the whole channel record; it does not name that record's id
+   * fields, so `channel.id` / `channel._id`, `channel.accountId` and `account.id` are read as our fake and the docs
+   * example show them (to confirm on the first live call: facts file section 13). A template that names no channel or
+   * account at all is listed as the account's, but it never proves the channel (see `health`).
+   */
   function parseTemplate(
     raw: unknown,
-  ): { template: ProviderTemplate; channelId: string; accountId: string } | undefined {
+  ):
+    | { template: ProviderTemplate; channelId: string | undefined; accountId: string | undefined }
+    | undefined {
     if (!isObj(raw)) return undefined;
     const id = str(raw.id) ?? str(raw._id);
     const name = str(raw.name);
     const language = str(raw.language);
-    const channelId = str(raw.channelId);
-    const accountId = str(raw.accountId);
-    if (!id || !name || !language || !channelId || !accountId) return undefined;
+    const nestedChannel = isObj(raw.channel) ? raw.channel : undefined;
+    const nestedAccount = isObj(raw.account) ? raw.account : undefined;
+    const channelId = str(raw.channelId) ?? str(nestedChannel?.id) ?? str(nestedChannel?._id);
+    const accountId = str(raw.accountId) ?? str(nestedChannel?.accountId) ?? str(nestedAccount?.id);
+    if (!id || !name || !language) return undefined;
+    const shape = shapeOf(raw);
     return {
       channelId,
       accountId,
@@ -284,14 +355,23 @@ export function createGallaboxChannel(opts: GallaboxOptions): MessagingChannel {
         language,
         category: CATEGORY.get((str(raw.category) ?? '').toUpperCase()) ?? 'UNKNOWN',
         status: TEMPLATE_STATUS.get((str(raw.status) ?? '').toLowerCase()) ?? 'UNKNOWN',
+        ...(shape ? { shape } : {}),
       },
     };
   }
 
-  /** The template list for the account: only OUR channel's templates, and the four health fields of our channel's record. */
+  /**
+   * The template list for the account: only OUR channel's templates, and the four health fields of our channel's record.
+   * `health` is set only when a template NAMES our channel (top-level or nested): that is the proof, with these keys, that
+   * the channel is the account's. `unnamed` counts ours that name no channel; `others` the well-formed templates that name
+   * ANOTHER channel or account; `malformed` the entries skipped as unreadable. None of them is ever an error.
+   */
   async function readTemplates(): Promise<{
     templates: ProviderTemplate[];
     health: ChannelHealth | undefined;
+    unnamed: number;
+    others: number;
+    malformed: number;
   }> {
     const body = await call('GET', `/devapi/accounts/${enc(opts.accountId)}/whatsappTemplates`);
     // an answer that is not a list is not an empty list: reading it as empty would shrink the templates silently
@@ -299,10 +379,30 @@ export function createGallaboxChannel(opts: GallaboxOptions): MessagingChannel {
     const items = body;
     const templates: ProviderTemplate[] = [];
     let health: ChannelHealth | undefined;
+    let unnamed = 0;
+    let named = 0;
+    let others = 0;
+    let malformed = 0;
     for (const raw of items) {
       const t = parseTemplate(raw);
-      if (!t || t.channelId !== opts.channelId || t.accountId !== opts.accountId) continue;
+      if (!t) {
+        malformed++;
+        continue;
+      }
+      // a template that names no channel or account belongs to the one asked; one that names another is not ours
+      if (
+        (t.channelId !== undefined && t.channelId !== opts.channelId) ||
+        (t.accountId !== undefined && t.accountId !== opts.accountId)
+      ) {
+        others++;
+        continue;
+      }
       templates.push(t.template);
+      if (t.channelId === undefined) {
+        unnamed++;
+        continue;
+      }
+      named++;
       const recordId =
         isObj(raw) && isObj(raw.channel) ? (str(raw.channel.id) ?? str(raw.channel._id)) : undefined;
       if (
@@ -322,8 +422,8 @@ export function createGallaboxChannel(opts: GallaboxOptions): MessagingChannel {
         };
       }
     }
-    // a channel record the answer did not carry still counts as found when a template of ours was listed
-    if (!health && templates.length > 0)
+    // a channel record the answer did not carry still counts as found when a template naming our channel was listed
+    if (!health && named > 0)
       health = {
         ok: true,
         qualityRating: 'unknown',
@@ -331,7 +431,7 @@ export function createGallaboxChannel(opts: GallaboxOptions): MessagingChannel {
         accountStatus: undefined,
         broadcastLimit: undefined,
       };
-    return { templates, health };
+    return { templates, health, unnamed, others, malformed };
   }
 
   function checkPhone(c: ContactRef): string {
@@ -340,12 +440,33 @@ export function createGallaboxChannel(opts: GallaboxOptions): MessagingChannel {
     return c.digits;
   }
 
-  function webhookBody(reg: WebhookRegistration): { requestUrl: string; events: string[] } {
+  const WEBHOOK_NAME = 'CRM Platform';
+
+  function webhookBody(reg: WebhookRegistration): { name: string; requestUrl: string; events: string[] } {
     if (!/^https:\/\//.test(reg.callbackUrl) || reg.events.length === 0)
       throw new MessagingError('invalid_request');
     const events = [...new Set(reg.events.flatMap((e) => EVENT_NAMES[e] ?? []))];
     if (events.length === 0) throw new MessagingError('invalid_request');
-    return { requestUrl: reg.callbackUrl, events };
+    // Gallabox refuses a webhook without a name (422 "Not a valid Webhook with name undefined", seen 2026-12-31)
+    return { name: WEBHOOK_NAME, requestUrl: reg.callbackUrl, events };
+  }
+
+  // Some Gallabox plans refuse the `Template.Status` event (403 "Action not allowed - Please upgrade your plan", seen
+  // 2026-12-31) while the same keys may register every other event. The keys are already proven by the connect's check,
+  // so on a refusal the webhook is registered once more without the template events: template statuses still arrive by
+  // the template sync, which lists them. Messages and their statuses never depend on the plan.
+  async function withoutPlanLockedEvents<T>(
+    reg: WebhookRegistration,
+    send: (body: ReturnType<typeof webhookBody>) => Promise<T>,
+  ): Promise<T> {
+    try {
+      return await send(webhookBody(reg));
+    } catch (e) {
+      const rest = reg.events.filter((ev) => ev !== 'template_status');
+      const nothingToDrop = rest.length === 0 || rest.length === reg.events.length;
+      if (!(e instanceof MessagingError) || e.code !== 'auth_failed' || nothingToDrop) throw e;
+      return send(webhookBody({ ...reg, events: rest }));
+    }
   }
 
   const webhookId = (id: string): string => {
@@ -366,9 +487,32 @@ export function createGallaboxChannel(opts: GallaboxOptions): MessagingChannel {
         const body = request.content.body;
         if (body.trim().length === 0 || body.length > MAX_TEXT) throw new MessagingError('invalid_request');
         whatsapp = { type: 'text', text: { body } };
+      } else if (request.content.kind === 'media') {
+        // M15-IX group B (PADR-111): a session message of type image, video, audio or document. The shape is Gallabox's
+        // published one (collection 17087523/Tzz7QJTJ, "Send Image / Video / Document / Audio Message", read 2027-01-01):
+        // `whatsapp: { type, <type>: { caption?, path, mimeType } }`; audio carries no caption. `path` is our own short-lived
+        // link (https only), never a storage link. Whether Gallabox fetches it at once is confirmed on the first live send.
+        const m = request.content;
+        if (m.link === undefined || !/^https:\/\//.test(m.link) || m.link.length > 2048)
+          throw new MessagingError('invalid_request');
+        if (m.caption !== undefined && (m.media === 'audio' || m.caption.length > MAX_CAPTION))
+          throw new MessagingError('invalid_request');
+        whatsapp = {
+          type: m.media,
+          [m.media]: {
+            ...(m.caption !== undefined && m.caption.trim().length > 0 ? { caption: m.caption } : {}),
+            path: m.link,
+            mimeType: m.mimeType,
+          },
+        };
       } else {
         const t = request.content;
         if (t.templateName.length === 0) throw new MessagingError('invalid_request');
+        // bodyValues are keyed by the template's variable NAMES ({{variable_1}} -> variable_1), never by position unless
+        // the template itself says {{1}}. An empty value is refused here, before any call: Gallabox accepts it and
+        // WhatsApp then fails the message (132000), which staff would only learn from a later status event.
+        if (Object.entries(t.bodyValues).some(([k, v]) => k.length === 0 || v.trim().length === 0))
+          throw new MessagingError('invalid_request');
         // Gallabox addresses a template by name alone; the language is checked against the registry by the send path
         const buttons = t.buttonPayloads ?? [];
         if (buttons.some((b) => b.length === 0 || b.length > BUTTON_PAYLOAD_MAX))
@@ -441,8 +585,7 @@ export function createGallaboxChannel(opts: GallaboxOptions): MessagingChannel {
     },
 
     async registerWebhook(reg: WebhookRegistration): Promise<{ providerWebhookId: string }> {
-      const body = webhookBody(reg);
-      const a = await call('POST', '/devapi/webhooks', { body });
+      const a = await withoutPlanLockedEvents(reg, (body) => call('POST', '/devapi/webhooks', { body }));
       const id = isObj(a) ? str(a.id) : undefined;
       if (!id) throw new MessagingError('unavailable');
       return { providerWebhookId: id };
@@ -479,10 +622,11 @@ export function createGallaboxChannel(opts: GallaboxOptions): MessagingChannel {
     },
 
     async reRegisterWebhook(providerWebhookId: string, reg: WebhookRegistration): Promise<void> {
-      const body = webhookBody(reg);
-      await call('PATCH', `/devapi/webhooks/${webhookId(providerWebhookId)}`, {
-        body: { ...body, disabled: false },
-      });
+      await withoutPlanLockedEvents(reg, (body) =>
+        call('PATCH', `/devapi/webhooks/${webhookId(providerWebhookId)}`, {
+          body: { ...body, disabled: false },
+        }),
+      );
     },
 
     async removeWebhook(providerWebhookId: string): Promise<void> {
@@ -498,12 +642,27 @@ export function createGallaboxChannel(opts: GallaboxOptions): MessagingChannel {
         broadcastLimit: undefined,
       };
       try {
-        // The check is scoped to OUR channel and account: keys that work but belong to another account, or a channel
-        // id the account does not own, find none of their templates here and are not ok (M4-03 audit, item 1).
-        return (await readTemplates()).health ?? down;
+        const read = await readTemplates();
+        // ok only with the proof: a template that names our channel, read with these keys
+        if (read.health) return read.health;
+        // The check is scoped to OUR channel and account: keys that work but see only templates that name another channel
+        // or account do not own this channel, and are not ok (M4-03 audit, item 1): connecting would claim a channel id
+        // that may be another business's.
+        if (read.others > 0 && read.unnamed === 0) return { ...down, problem: 'not_found' };
+        // M15-S5: entries were listed but none could be read: Gallabox's answer is not usable (never healthy on it)
+        if (read.malformed > 0 && read.unnamed === 0) return { ...down, problem: 'unavailable' };
+        // M15-S5: the keys work but no template names our channel (none at all, or only templates naming no channel).
+        // `no_templates`: a connect goes on without claiming the channel, and claims it once a template naming it is seen
+        // with these keys (connection.ts, owner's choice 2026-12-30).
+        return { ...down, problem: 'no_templates' };
       } catch (e) {
-        if (e instanceof MessagingError) return down;
-        throw e;
+        if (!(e instanceof MessagingError)) throw e;
+        // M15-S5: three causes told apart (never a body, a URL or a text): wrong keys, an account or channel Gallabox
+        // does not know, and Gallabox not reachable. Anything else stays without a cause (the caller's fixed code).
+        if (e.code === 'auth_failed') return { ...down, problem: 'auth_failed' };
+        if (e.code === 'not_found') return { ...down, problem: 'not_found' };
+        if (e.code === 'unavailable' || e.code === 'rate_limited') return { ...down, problem: 'unavailable' };
+        return down;
       }
     },
   };
@@ -536,9 +695,56 @@ export function gallaboxChannelFromSecret(
       }
       if (!isObj(parsed) || typeof parsed.apiKey !== 'string' || typeof parsed.apiSecret !== 'string')
         throw new SecretError('invalid');
-      return { apiKey: parsed.apiKey, apiSecret: parsed.apiSecret };
+      return { apiKey: parsed.apiKey, apiSecret: parsed.apiSecret, region: regionOf(parsed) };
     },
   });
+}
+
+/** The region stored beside a key pair; a pair stored before M15-S8 (or any other value) is `default`. */
+const regionOf = (parsed: Obj): GallaboxRegion => (parsed.region === 'ae' ? 'ae' : 'default');
+
+/**
+ * M15-S8: the Gallabox region stored with a connection's key pair, for the settings screen. Only that one field is
+ * returned, never a key. A secret that cannot be read answers `default`, as a pair stored before the region existed.
+ */
+export async function gallaboxStoredRegion(
+  secrets: SecretStore,
+  secretRef: string,
+  tenantId: string,
+): Promise<GallaboxRegion> {
+  try {
+    const parsed: unknown = JSON.parse(
+      await secrets.reveal(secretRef as Parameters<SecretStore['reveal']>[0], tenantId),
+    );
+    return isObj(parsed) ? regionOf(parsed) : 'default';
+  } catch {
+    return 'default';
+  }
+}
+
+/**
+ * M15-S8: change the region stored with a connection's key pair. The secret is rewritten in place (same reference, the
+ * business's own tag); the key pair and the number to display stay as they are and are never returned. Throws when the
+ * secret cannot be read as a Gallabox pair (nothing is written then).
+ */
+export async function setGallaboxStoredRegion(
+  secrets: SecretStore,
+  secretRef: string,
+  tenantId: string,
+  region: GallaboxRegion,
+): Promise<void> {
+  const ref = secretRef as Parameters<SecretStore['reveal']>[0];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(await secrets.reveal(ref, tenantId));
+  } catch (e) {
+    if (e instanceof SecretError) throw e;
+    throw new SecretError('invalid');
+  }
+  if (!isObj(parsed) || typeof parsed.apiKey !== 'string' || typeof parsed.apiSecret !== 'string')
+    throw new SecretError('invalid');
+  if (regionOf(parsed) === region) return;
+  await secrets.rotate(ref, JSON.stringify({ ...parsed, region }), tenantId);
 }
 
 /**

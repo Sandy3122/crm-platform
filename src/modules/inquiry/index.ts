@@ -63,6 +63,7 @@ export {
   inquiryErasureHook,
   inquiryFieldValues,
   inquiryMergeMover,
+  leadOfMetaLead,
   leadRequestOf,
   linkAttendee,
   listInquiries,
@@ -74,6 +75,7 @@ export {
   resolveStageTarget,
   StaleInquiryVersion,
   setReferrer,
+  siteVisitorIdsOfLeads,
   touchInquiry,
   type UpdateInquiryInput,
   updateInquiry,
@@ -122,6 +124,7 @@ export {
   registerInquiryKinds,
 } from './inactivity-kinds.ts';
 export { leadForViewer } from './lead-access.ts';
+export { type LeadUtm, leadAttributionOf } from './lead-log-read.ts';
 // M16-08c part 2: the values of a lead a "set a field" step may copy (`{{lead....}}`)
 export {
   LEAD_PATH_MAX,
@@ -147,6 +150,15 @@ export {
   inquiryResultNumber,
 } from './result-facts.ts';
 export { inquiryResultSeed, lockInquiryShared } from './result-seed.ts';
+// M15-S7 (PADR-105): a lead's website marks and New / Returning label (the label decided by the composition root from a chat)
+export {
+  earlierLeadOfVisitor,
+  type LeadMarksOut,
+  type LeadSiteMarks,
+  leadLabelsForViewer,
+  leadMarksFor,
+  type ReturningKind,
+} from './returning.ts';
 export { type InquiryRouteDeps, registerInquiryRoutes } from './routes.ts';
 export { indexInquiry, inquiryContactChangeHook, inquirySearchEntity } from './search-index.ts';
 export {

@@ -1,6 +1,7 @@
 // The deletion of unused WhatsApp codes (M16-06; PADR-101). A tap on a business's marked WhatsApp link stores the hash of a code
 // with the visit (inbound.whatsapp_tap) for at most 7 days. The message that carries the code takes its row at once (06b); a code
-// nobody sent is deleted here when its time is over, with its visit.
+// nobody sent is deleted here when its time is over, with its visit. M15-S7 (S7-3): the same kind deletes the unused visits of a
+// website's own visitor id (inbound.whatsapp_site_visit, schema 108) by their `expires_at`, in the same run.
 //
 //  * Armed by the worker's hourly check whenever an expired code is there and no run is waiting or running, so a code is gone at
 //    most about an hour after its end (no once-a-day rule). A full batch comes back in a minute. A dead item is said, and the
@@ -17,6 +18,7 @@ import type { Logger, MetricsRegistry } from '../log/index.ts';
 import { lifecycleLock } from '../tenancy/lifecycle-lock.ts';
 import { clearingStandingIn } from '../tenancy/suspension.ts';
 import { enqueue, releaseForMovedOut, type WorkKind, type WorkRegistry } from '../work/index.ts';
+import { websiteWhatsappReady } from './websites.ts';
 
 export const WHATSAPP_TAP_PURGE_KIND = 'inbound.purge_whatsapp_taps';
 export const WHATSAPP_TAP_PURGE_BATCH = 1_000;
@@ -54,11 +56,20 @@ export function tapPurgeAlert(logger: Logger, metrics: MetricsRegistry): TapPurg
   };
 }
 
-/** an unused code whose time is over (index whatsapp_tap_expires) */
-const expired = (now: Date) =>
-  sql<boolean>`exists (select 1 from inbound.whatsapp_tap where expires_at <= ${now})`;
+/**
+ * an unused code, or (M15-S7) an unused visit of a website's own visitor id, whose time is over (indexes whatsapp_tap_expires
+ * and whatsapp_site_visit_expires). The site visits exist from schema 108; on 107 only the codes are looked at.
+ */
+const expired = (now: Date, sites: boolean) =>
+  sites
+    ? sql<boolean>`(exists (select 1 from inbound.whatsapp_tap where expires_at <= ${now})
+                or exists (select 1 from inbound.whatsapp_site_visit where expires_at <= ${now}))`
+    : sql<boolean>`exists (select 1 from inbound.whatsapp_tap where expires_at <= ${now})`;
 
-/** Delete at most `batch` expired codes. Answers how many, and whether more may be due. */
+/**
+ * Delete at most `batch` expired codes and at most `batch` expired site visits (M15-S7). Answers how many in all, and whether
+ * more may be due.
+ */
 export async function purgeWhatsAppTaps(
   tx: TenantTx,
   now: Date,
@@ -75,10 +86,27 @@ export async function purgeWhatsAppTaps(
        where t.tenant_id = due.tenant_id and t.code_hash = due.code_hash
       returning 1
     ) select count(*)::int as n from gone`.execute(tx.db);
-  const purged = r.rows[0]?.n ?? 0;
-  if (purged === batch) return { purged, more: true };
+  const codes = r.rows[0]?.n ?? 0;
+  const sites = await websiteWhatsappReady(tx);
+  let visits = 0;
+  if (sites) {
+    const v = await sql<{ n: number }>`
+      with due as (
+        select tenant_id, id from inbound.whatsapp_site_visit
+         where expires_at <= ${now}
+         order by expires_at
+         limit ${batch}
+      ), gone as (
+        delete from inbound.whatsapp_site_visit t using due
+         where t.tenant_id = due.tenant_id and t.id = due.id
+        returning 1
+      ) select count(*)::int as n from gone`.execute(tx.db);
+    visits = v.rows[0]?.n ?? 0;
+  }
+  const purged = codes + visits;
+  if (codes === batch || visits === batch) return { purged, more: true };
   // this transaction sees its own rows deleted, so one still here came while it ran
-  const left = await sql<{ left: boolean }>`select ${expired(now)} as left`.execute(tx.db);
+  const left = await sql<{ left: boolean }>`select ${expired(now, sites)} as left`.execute(tx.db);
   return { purged, more: left.rows[0]?.left === true };
 }
 
@@ -101,7 +129,7 @@ export async function ensureWhatsAppTapPurge(
   if (movedOut) await releaseForMovedOut(tx, registry, WHATSAPP_TAP_PURGE_KIND);
   const dayAgo = new Date(now.getTime() - DAY_MS);
   const due = await sql<{ due: boolean }>`
-    select ${expired(now)} and not exists (
+    select ${expired(now, await websiteWhatsappReady(tx))} and not exists (
       select 1 from platform.work_item
        where kind = ${WHATSAPP_TAP_PURGE_KIND}
          and (state in ('ready', 'claimed') or (state = 'dead' and claimed_at > ${dayAgo}))) as due`.execute(

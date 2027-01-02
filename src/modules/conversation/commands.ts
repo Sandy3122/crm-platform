@@ -23,6 +23,8 @@ import type {
   ConversationChannel,
   ConversationIdentityState,
   ConversationStatus,
+  MediaStatus,
+  MessageContentKind,
   MessageDirection,
   SourceCategory,
 } from '../../platform/db/schema.ts';
@@ -31,11 +33,24 @@ import { recordChange } from '../../platform/feed/index.ts';
 import { ProblemError } from '../../platform/http/problems.ts';
 import { isUuid, uuidv7 } from '../../platform/ids.ts';
 import { CLICK_ID_MAX_AGE_MS } from '../../platform/inbound/visit-envelope.ts';
+import { websiteWhatsappReady } from '../../platform/inbound/websites.ts';
 import { attemptFailedSql } from '../../platform/messaging/delivery.ts';
+import { deleteMediaLinksOf } from '../../platform/messaging/media-link.ts';
 import type { Reporting } from '../../platform/reporting/index.ts';
 import { type ContactCtx, type ErasureHook, lockContactShared, type MergeMover } from '../contact/index.ts';
 import { chatHasFill, fillFromChat } from '../inquiry/index.ts';
-import { chatFillOf, writeConversationVisit } from './visit.ts';
+import { enqueueAiAutoReply } from './ai-auto-reply-queue.ts';
+import { enqueueAutoAssign } from './auto-assign-queue.ts';
+import {
+  enqueueMediaDelete,
+  enqueueMediaFetch,
+  MEDIA_KINDS,
+  mediaKeyOf,
+  mediaReady,
+  mediaWorkRegistered,
+} from './media.ts';
+import { inboxReady, notesReady } from './ready.ts';
+import { chatFillOf, type VisitMarks, writeConversationVisit, writeVisitMarks } from './visit.ts';
 
 /**
  * Same shape as the Contact module's context, so one transaction context serves both modules' commands. M16-06: `bus` and
@@ -109,6 +124,8 @@ export interface ConversationRecord {
   status: ConversationStatus;
   /** the staff member the thread is assigned to (M4-08), or null */
   assigneeMembershipId: string | null;
+  /** M15-IX (schema 114; null below it): the team the thread is given to, or null */
+  assigneeTeamId: string | null;
   version: number;
   createdAt: Date;
   updatedAt: Date;
@@ -127,6 +144,16 @@ export interface MessageStubRecord {
   attemptId: string | null;
   /** when the message was recorded, as ISO 8601 text with the database's microseconds (the arrival cursor) */
   arrivalKey: string;
+  /** M15-S111 (schema 111; null below it): the kind of a message that is not text */
+  contentKind: MessageContentKind | null;
+  /** M15-S111: a file's name, the customer's words (health data like the body); null after an erasure */
+  attachmentName: string | null;
+  /** M15-S111: the saved media; null for none, or after an erasure */
+  mediaStatus: MediaStatus | null;
+  mediaMime: string | null;
+  mediaBytes: number | null;
+  /** M15-IX group C (schema 116; false below it): the "Sent by AI" marker of a message the assistant sent */
+  sentByAi: boolean;
 }
 
 export class StaleConversationVersion extends Error {
@@ -141,7 +168,7 @@ const bad = (field: string, code: string): never => {
   throw new ProblemError('bad_request', { errors: [{ field, code }] });
 };
 
-interface Row {
+export interface Row {
   id: string;
   channel: ConversationChannel;
   contact_id: string | null;
@@ -152,6 +179,8 @@ interface Row {
   flagged_for_staff: boolean;
   status: ConversationStatus;
   assignee_membership_id: string | null;
+  // M15-IX: present from schema 114 (selectAll)
+  assignee_team_id?: string | null;
   version: number;
   created_at: Date;
   updated_at: Date;
@@ -184,6 +213,7 @@ const toRecord = (r: Row): ConversationRecord => ({
   flaggedForStaff: r.flagged_for_staff,
   status: r.status,
   assigneeMembershipId: r.assignee_membership_id,
+  assigneeTeamId: r.assignee_team_id ?? null,
   version: r.version,
   createdAt: new Date(r.created_at),
   updatedAt: new Date(r.updated_at),
@@ -199,6 +229,14 @@ interface MessageRow {
   created_at: Date;
   attempt_id: string | null;
   arrival_key: string;
+  // M15-S111: present from schema 111 (selectAll)
+  content_kind?: MessageContentKind | null;
+  attachment_name?: string | null;
+  media_status?: MediaStatus | null;
+  media_mime?: string | null;
+  media_bytes?: number | null;
+  // M15-IX group C: present from schema 116 (selectAll)
+  sent_by_ai?: boolean;
 }
 
 const toMessage = (r: MessageRow): MessageStubRecord => ({
@@ -211,6 +249,12 @@ const toMessage = (r: MessageRow): MessageStubRecord => ({
   createdAt: new Date(r.created_at),
   attemptId: r.attempt_id,
   arrivalKey: r.arrival_key,
+  contentKind: r.content_kind ?? null,
+  attachmentName: r.attachment_name ?? null,
+  mediaStatus: r.media_status ?? null,
+  mediaMime: r.media_mime ?? null,
+  mediaBytes: r.media_bytes ?? null,
+  sentByAi: r.sent_by_ai === true,
 });
 
 /** `created_at` as UTC ISO 8601 text with microseconds: a JS Date would cut it to milliseconds and skip a row. */
@@ -220,7 +264,7 @@ const selectMessage = (tx: TenantTx) =>
   tx.db.selectFrom('conversation.message_stub').selectAll().select(ARRIVAL_KEY.as('arrival_key'));
 
 /** Feed entry (ids and version) and audit row (ids, codes and counts) for one change. No business event in M1. */
-async function log(
+export async function log(
   c: ConversationCtx,
   action: string,
   id: string,
@@ -254,6 +298,22 @@ export async function getConversation(tx: TenantTx, id: string): Promise<Convers
     .where('id', '=', id)
     .executeTakeFirst();
   return r ? toRecord(r as Row) : undefined;
+}
+
+/** The threads with these ids, in the order of `ids` (M15-IX-5, a search page); an unknown one (another business's) is left out. */
+export async function getConversations(tx: TenantTx, ids: readonly string[]): Promise<ConversationRecord[]> {
+  const list = ids.filter(isUuid);
+  if (list.length === 0) return [];
+  const rows = await tx.db
+    .selectFrom('conversation.conversation')
+    .selectAll()
+    .where('id', 'in', list)
+    .execute();
+  const by = new Map(rows.map((r) => [r.id, toRecord(r as Row)]));
+  return list.flatMap((id) => {
+    const r = by.get(id);
+    return r ? [r] : [];
+  });
 }
 
 /** The click-to-WhatsApp ad's headline kept with the thread's identifiers (erasable), or undefined. */
@@ -456,7 +516,11 @@ async function lockRow(c: ConversationCtx, id: string, expectedVersion?: number)
  * Lock a thread for a change the way erasure and merge lock: its Contact first (FOR SHARE, which also refuses a
  * merged Contact with 409 and an erased one with 410 during the lag, then 404), then the thread (FOR UPDATE).
  */
-async function lockWithContact(c: ConversationCtx, id: string, expectedVersion?: number): Promise<Row> {
+export async function lockWithContact(
+  c: ConversationCtx,
+  id: string,
+  expectedVersion?: number,
+): Promise<Row> {
   const seen = isUuid(id)
     ? await c.tx.db
         .selectFrom('conversation.conversation')
@@ -569,16 +633,21 @@ export async function updateConversation(
  * processing transaction and a savepoint). Locks as every change of a thread: its Contact, then the thread; a detached thread
  * takes nothing. When the thread names an open Lead, the Lead's empty places are filled from it (Contact, thread, Lead). The
  * thread's version does not move (nothing of the thread's answer changes); the audit row holds ids and codes only.
+ * M15-S7: `marks` (the website's own visitor id the message carried, or the tap's code) fill the thread's empty places, and the
+ * visit's script visitor id is kept with it; both go to the Lead with the visit. Answers whether the visit was joined.
  */
 export async function joinConversationVisit(
   c: ConversationCtx,
   id: string,
   visit: unknown,
   sentAt: Date,
+  marks?: VisitMarks,
 ): Promise<boolean> {
   const cur = await lockWithContact(c, id);
   if (cur.identity_state === 'detached') return false;
   if (!(await writeConversationVisit(c.tx, cur.id, visit, sentAt, c.clock.now()))) return false;
+  // M15-S7: what matched the visit (the site's own id, or the code), on the thread's identifier row; an empty place only
+  if (marks) await writeVisitMarks(c.tx, cur.id, marks);
   await audit(c.tx, {
     ...c.actor,
     action: 'conversation.visit_joined',
@@ -588,7 +657,39 @@ export async function joinConversationVisit(
   });
   if (cur.inquiry_id !== null) {
     const chat = await chatFillOf(c.tx, cur.id);
-    if (chat?.visit) await fillFromChat(c, cur.inquiry_id, { visit: chat.visit });
+    // M15-S7: what matched the visit goes with it (fillFromChat writes the marks only with the visit)
+    if (chat?.visit)
+      await fillFromChat(c, cur.inquiry_id, {
+        visit: chat.visit,
+        ...(chat.marks ? { marks: chat.marks } : {}),
+      });
+  }
+  return true;
+}
+
+/**
+ * M15-S7 (owner, 2026-12-31, PADR-105 amendment B): the website's own visitor id a message carried with no visit recorded for it,
+ * on the thread's empty identifier place; when the thread names an open Lead, the Lead's empty place too (fillFromChat). Locks as
+ * every change of a thread; a detached thread takes nothing. Ids only in the audit row. Answers whether the thread's id was written.
+ */
+export async function markConversationSiteVisitor(
+  c: ConversationCtx,
+  id: string,
+  siteVisitorId: string,
+): Promise<boolean> {
+  const cur = await lockWithContact(c, id);
+  if (cur.identity_state === 'detached') return false;
+  if (!(await writeVisitMarks(c.tx, cur.id, { siteVisitorId }))) return false;
+  await audit(c.tx, {
+    ...c.actor,
+    action: 'conversation.site_visitor_marked',
+    entityType: 'conversation',
+    entityId: cur.id,
+    data: { version: cur.version },
+  });
+  if (cur.inquiry_id !== null) {
+    const chat = await chatFillOf(c.tx, cur.id);
+    if (chat?.marks) await fillFromChat(c, cur.inquiry_id, { marks: chat.marks });
   }
   return true;
 }
@@ -698,9 +799,16 @@ export async function assignConversation(
   if (membershipId !== null && mayView && !(await mayView(membershipId, cur.location_id)))
     bad('membership_id', 'assignee_cannot_view');
   const version = cur.version + 1;
+  // M15-IX: "unassign" takes the chat from its team too (schema 114); assigning a person leaves the team as it is
+  const clearTeam = membershipId === null && (await inboxReady(c.tx));
   await c.tx.db
     .updateTable('conversation.conversation')
-    .set({ assignee_membership_id: membershipId, version, updated_at: c.clock.now() })
+    .set({
+      assignee_membership_id: membershipId,
+      ...(clearTeam ? { assignee_team_id: null } : {}),
+      version,
+      updated_at: c.clock.now(),
+    })
     .where('id', '=', cur.id)
     .execute();
   await log(
@@ -746,6 +854,15 @@ interface InsertOptions {
   reopen?: boolean;
   /** a staff reply's send attempt, set once here (there is no update of the column) */
   attemptId?: string;
+  /** M15-S111: what an inbound message that is not text was (written only on schema 111) */
+  content?: InboundContent;
+  /**
+   * M15-IX group B (PADR-111): a staff file sent with the reply: the message takes the upload's id, so the stored file
+   * (`conversation-media/<id>`) is its own, and is written `stored` with its kind, type and size (schema 115 only)
+   */
+  sentFile?: { id: string; kind: MessageContentKind; mime: string; bytes: number };
+  /** M15-IX group C (PADR-110 point 8): the assistant sent it; the "Sent by AI" marker (schema 116 only: the caller checks) */
+  sentByAi?: true;
 }
 
 /** A message written, with the thread's version after it (the version `message.received` carries). */
@@ -765,7 +882,7 @@ async function insertMessage(
   m: ReturnType<typeof checkMessage>,
   o: InsertOptions,
 ): Promise<RecordedMessage | undefined> {
-  const messageId = uuidv7();
+  const messageId = o.sentFile?.id ?? uuidv7();
   const values = {
     id: messageId,
     conversation_id: cur.id,
@@ -774,6 +891,17 @@ async function insertMessage(
     provider_message_id: m.providerId,
     sent_at: m.sentAt,
     attempt_id: o.attemptId ?? null,
+    ...(o.content ? contentColumns(o.content) : {}),
+    ...(o.sentFile
+      ? {
+          content_kind: o.sentFile.kind,
+          media_status: 'stored' as const,
+          media_mime: o.sentFile.mime,
+          media_bytes: o.sentFile.bytes,
+          media_key: mediaKeyOf(messageId),
+        }
+      : {}),
+    ...(o.sentByAi ? { sent_by_ai: true } : {}),
   };
   if (o.skipDuplicate) {
     const inserted = await c.tx.db
@@ -823,8 +951,12 @@ async function insertMessage(
       direction: m.direction,
       ...(o.attemptId !== undefined ? { attempt_id: o.attemptId } : {}),
       ...(reopened ? { reopened: 1 } : {}),
+      ...(o.sentByAi ? { sent_by_ai: true } : {}),
     },
   });
+  // M15-S111: a photo, voice note, video or file is fetched and saved after this commit (ids only in the item)
+  if (o.content?.media === true)
+    await enqueueMediaFetch(c.tx, c.registry, c.clock, messageId, c.actor.correlationId);
   const row = await selectMessage(c.tx).where('id', '=', messageId).executeTakeFirstOrThrow();
   return { message: toMessage(row as MessageRow), conversationVersion: version };
 }
@@ -862,7 +994,14 @@ export async function recordMessageStub(
 export async function recordReply(
   c: ConversationCtx,
   id: string,
-  input: { body: string | null; sentAt?: Date },
+  input: {
+    body: string | null;
+    sentAt?: Date;
+    /** M15-IX group B: the staff file this reply sends (the upload the caller took; its id becomes the message's) */
+    file?: { id: string; kind: MessageContentKind; mime: string; bytes: number };
+    /** M15-IX group C: the assistant's reply (the "Sent by AI" marker); the caller asked aiReady first */
+    sentByAi?: true;
+  },
   send: () => Promise<string>,
 ): Promise<MessageStubRecord> {
   const m = checkMessage(c, {
@@ -873,7 +1012,14 @@ export async function recordReply(
   const cur = await lockWritable(c, id);
   const attemptId = await send();
   if (!isUuid(attemptId)) throw new Error('conversation reply: the send path gave no attempt id');
-  return ((await insertMessage(c, cur, m, { skipDuplicate: false, attemptId })) as RecordedMessage).message;
+  return (
+    (await insertMessage(c, cur, m, {
+      skipDuplicate: false,
+      attemptId,
+      ...(input.file ? { sentFile: input.file } : {}),
+      ...(input.sentByAi ? { sentByAi: true as const } : {}),
+    })) as RecordedMessage
+  ).message;
 }
 
 /** The longest prefix of a text within the body limit that does not end inside a surrogate pair. */
@@ -898,7 +1044,25 @@ export interface InboundMessageInput {
   body: string | null;
   providerMessageId: string;
   sentAt: Date;
+  /** M15-S111: the kind of a message that is not text, and a file's name (the adapter's `MessageContent`) */
+  content?: { kind: MessageContentKind; fileName?: string };
 }
+
+/** What insertMessage writes for an inbound message that is not text (schema 111 only). */
+interface InboundContent {
+  kind: MessageContentKind;
+  fileName: string | null;
+  /** its file is fetched: media_status pending and a media_fetch item */
+  media: boolean;
+}
+
+const contentColumns = (k: InboundContent) => ({
+  content_kind: k.kind,
+  attachment_name: k.fileName,
+  media_status: k.media ? ('pending' as const) : null,
+});
+
+const FILE_NAME_MAX = 255;
 
 /**
  * The inbox processor's history write (M4-08, through the inbound identity port): one inbound message on its thread,
@@ -924,7 +1088,39 @@ export async function recordInboundMessage(
   });
   const cur = await lockWithContact(c, id);
   if (cur.identity_state === 'detached') return undefined;
-  return insertMessage(c, cur, m, { skipDuplicate: true, reopen: true });
+  // M15-IX: the first message of a new thread that nobody has yet is shared out automatically (the Location's rule)
+  const first =
+    cur.assignee_membership_id === null &&
+    (await c.tx.db
+      .selectFrom('conversation.message_stub')
+      .select('id')
+      .where('conversation_id', '=', cur.id)
+      .limit(1)
+      .executeTakeFirst()) === undefined;
+  const k = input.content;
+  // schema 111 holds the kind, the file name and the media state; on 110 the message is written as before
+  const content: InboundContent | undefined =
+    k !== undefined && (await mediaReady(c.tx))
+      ? {
+          kind: k.kind,
+          fileName:
+            typeof k.fileName === 'string' && k.fileName.length > 0 && k.fileName.length <= FILE_NAME_MAX
+              ? k.fileName
+              : null,
+          media: MEDIA_KINDS.has(k.kind) && mediaWorkRegistered(c.registry),
+        }
+      : undefined;
+  const recorded = await insertMessage(c, cur, m, {
+    skipDuplicate: true,
+    reopen: true,
+    ...(content ? { content } : {}),
+  });
+  // in this same transaction (ids only); the item reads the rule again when it runs and never overrides a person's choice
+  if (recorded && first) await enqueueAutoAssign(c, cur.id, cur.location_id);
+  // M15-IX group C: the AI's automatic reply to a customer's text, when the business has it on (the item checks every rule again)
+  if (recorded && m.body !== null && m.body.trim().length > 0)
+    await enqueueAiAutoReply(c, { id: cur.id, assigneeMembershipId: cur.assignee_membership_id });
+  return recorded;
 }
 
 export interface MessageQuery {
@@ -1024,6 +1220,15 @@ export interface ConversationQuery {
   assigneeMembershipId?: string;
   unassigned?: boolean;
   needsReply?: boolean;
+  /**
+   * M15-IX (schema 114; the caller asks inboxReady first): the threads this Membership pinned, the threads that carry this chat
+   * tag, the threads given to this team
+   */
+  pinnedBy?: string;
+  tagId?: string;
+  teamId?: string;
+  /** M15-IX group B (schema 115; the caller asks notesReady first): the threads with an unread mention of this Membership */
+  mentionedBy?: string;
 }
 
 /**
@@ -1032,7 +1237,8 @@ export interface ConversationQuery {
  */
 export async function listConversations(tx: TenantTx, q: ConversationQuery): Promise<ConversationRecord[]> {
   if (q.locations !== 'all' && q.locations.length === 0) return [];
-  for (const v of [q.after, q.contactId]) if (v !== undefined && !isUuid(v)) return [];
+  for (const v of [q.after, q.contactId, q.pinnedBy, q.tagId, q.teamId, q.mentionedBy])
+    if (v !== undefined && !isUuid(v)) return [];
   let query = tx.db.selectFrom('conversation.conversation').selectAll().orderBy('id').limit(q.limit);
   if (q.locations !== 'all') query = query.where('location_id', 'in', q.locations);
   if (q.after) query = query.where('id', '>', q.after);
@@ -1044,6 +1250,41 @@ export async function listConversations(tx: TenantTx, q: ConversationQuery): Pro
     if (!isUuid(q.assigneeMembershipId)) return [];
     query = query.where('assignee_membership_id', '=', q.assigneeMembershipId);
   }
+  if (q.teamId) query = query.where('assignee_team_id', '=', q.teamId);
+  const pinnedBy = q.pinnedBy;
+  if (pinnedBy)
+    query = query.where((eb) =>
+      eb.exists(
+        eb
+          .selectFrom('conversation.conversation_pin as cp')
+          .select('cp.conversation_id')
+          .whereRef('cp.conversation_id', '=', 'conversation.conversation.id')
+          .where('cp.membership_id', '=', pinnedBy),
+      ),
+    );
+  const mentionedBy = q.mentionedBy;
+  if (mentionedBy)
+    query = query.where((eb) =>
+      eb.exists(
+        eb
+          .selectFrom('conversation.note_mention as nm')
+          .select('nm.conversation_id')
+          .whereRef('nm.conversation_id', '=', 'conversation.conversation.id')
+          .where('nm.membership_id', '=', mentionedBy)
+          .where('nm.read_at', 'is', null),
+      ),
+    );
+  const tagId = q.tagId;
+  if (tagId)
+    query = query.where((eb) =>
+      eb.exists(
+        eb
+          .selectFrom('conversation.conversation_tag as ct')
+          .select('ct.conversation_id')
+          .whereRef('ct.conversation_id', '=', 'conversation.conversation.id')
+          .where('ct.tag_id', '=', tagId),
+      ),
+    );
   // unassigned: nobody, or a Membership that is no longer active (a leaver's threads go back to the team)
   if (q.unassigned)
     query = query.where((eb) =>
@@ -1114,6 +1355,25 @@ export const conversationMergeMover: MergeMover = async (c, m) => {
 };
 
 /**
+ * M15-S7: the website visitor ids their messages carried, of the threads of these Contacts (read before an erasure deletes the
+ * identifier rows, so the unused website visits of those ids can go too). Empty on schema 107. Never logged.
+ */
+export async function siteVisitorIdsOfContacts(
+  tx: TenantTx,
+  contactIds: readonly string[],
+): Promise<string[]> {
+  if (contactIds.length === 0 || !(await websiteWhatsappReady(tx))) return [];
+  const rows = await tx.db
+    .selectFrom('conversation.conversation_identifier as i')
+    .innerJoin('conversation.conversation as c', 'c.id', 'i.conversation_id')
+    .select('i.site_visitor_id')
+    .where('c.contact_id', 'in', [...contactIds])
+    .where('i.site_visitor_id', 'is not', null)
+    .execute();
+  return rows.map((r) => r.site_visitor_id).filter((v): v is string => v !== null);
+}
+
+/**
  * The Conversation module's part of an erasure (runs as crm_app inside eraseContact, which holds the Contacts
  * locked). The erased Contacts' threads STAY (amendment E: the thread is the clinic's record) but lose everything
  * personal: message bodies and provider ids are nulled, the identifier rows and the joined visit (M16-06) are deleted, and the thread is detached
@@ -1121,8 +1381,41 @@ export const conversationMergeMover: MergeMover = async (c, m) => {
  * stay. A second run finds nothing (the threads no longer name the erased ids). Restore never re-links and never
  * brings bodies back.
  */
+// M15-IX group B (schema 115): the erasure's parts for staff notes and unsent uploads (here, not in notes.ts and
+// attachments.ts, which build on this file)
+/**
+ * The erasure's part (inside conversationErasureHook): every note of these chats loses its text (marked deleted) and every
+ * mention goes. Answers how many notes were cleared.
+ */
+async function clearNotesOf(c: ConversationCtx, conversationIds: readonly string[]): Promise<number> {
+  if (conversationIds.length === 0) return 0;
+  await c.tx.db
+    .deleteFrom('conversation.note_mention')
+    .where('conversation_id', 'in', [...conversationIds])
+    .execute();
+  const cleared = await c.tx.db
+    .updateTable('conversation.note')
+    .set({ body: null, deleted_at: c.clock.now() })
+    .where('conversation_id', 'in', [...conversationIds])
+    .where('deleted_at', 'is', null)
+    .returning('id')
+    .execute();
+  return cleared.length;
+}
+
+/** The erasure's part: the unsent uploads of these chats go; answers their ids (the caller queues the file deletions). */
+async function dropAttachmentsOf(tx: TenantTx, conversationIds: readonly string[]): Promise<string[]> {
+  if (conversationIds.length === 0) return [];
+  const gone = await tx.db
+    .deleteFrom('conversation.attachment')
+    .where('conversation_id', 'in', [...conversationIds])
+    .returning('id')
+    .execute();
+  return gone.map((g) => g.id);
+}
+
 export const conversationErasureHook: ErasureHook = async (c, e) => {
-  const none = { conversations: 0, message_bodies: 0, identifiers: 0, visits: 0 };
+  const none = { conversations: 0, message_bodies: 0, identifiers: 0, visits: 0, media: 0, notes: 0 };
   if (e.erasedIds.length === 0) return none;
   const threads = await c.tx.db
     .selectFrom('conversation.conversation')
@@ -1140,6 +1433,42 @@ export const conversationErasureHook: ErasureHook = async (c, e) => {
     .where((eb) => eb.or([eb('body', 'is not', null), eb('provider_message_id', 'is not', null)]))
     .returning('id')
     .execute();
+  // M15-S111: a file's name and the saved media go with the person; each stored file is deleted by a work item queued here
+  // (a file cannot be removed inside this transaction). A file still being fetched finds no status and deletes itself.
+  let media = 0;
+  if (await mediaReady(c.tx)) {
+    const cleared = await c.tx.db
+      .updateTable('conversation.message_stub')
+      .set({
+        attachment_name: null,
+        media_status: null,
+        media_mime: null,
+        media_bytes: null,
+        media_key: null,
+      })
+      .where('conversation_id', 'in', ids)
+      .where((eb) => eb.or([eb('attachment_name', 'is not', null), eb('media_status', 'is not', null)]))
+      .returning('id')
+      .execute();
+    // every message that had a file or was fetching one (review 2027-01-01: reading the old key raced with a fetch marking
+    // it stored): a file may exist before its key is written, and deleting a file that is not there is harmless
+    for (const r of cleared) await enqueueMediaDelete(c.tx, c.registry, c.clock, r.id, c.actor.correlationId);
+    media = cleared.length;
+    // M15-IX group B (schema 115): the links a provider could still fetch those files through go now, and the staff uploads not
+    // sent yet go with their files (the same media_delete item: their key is `conversation-media/<id>` too)
+    if (await notesReady(c.tx)) {
+      await deleteMediaLinksOf(
+        c.tx,
+        cleared.map((r) => mediaKeyOf(r.id)),
+      );
+      for (const id of await dropAttachmentsOf(c.tx, ids)) {
+        await enqueueMediaDelete(c.tx, c.registry, c.clock, id, c.actor.correlationId);
+        media += 1;
+      }
+    }
+  }
+  // M15-IX group B: staff's notes on the person's chats lose their text, and their mentions go
+  const notes = (await notesReady(c.tx)) ? await clearNotesOf(c, ids) : 0;
   const gone = await c.tx.db
     .deleteFrom('conversation.conversation_identifier')
     .where('conversation_id', 'in', ids)
@@ -1179,6 +1508,8 @@ export const conversationErasureHook: ErasureHook = async (c, e) => {
     message_bodies: bodies.length,
     identifiers: gone.length,
     visits: visits.length,
+    media,
+    notes,
   };
 };
 

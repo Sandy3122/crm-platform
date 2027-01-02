@@ -16,7 +16,7 @@ export type Booking = S['Booking'];
 export type BookingDetail = S['BookingDetail'];
 export type AvailableSlot = S['AvailableSlot'];
 
-const PAGE = 200;
+export const PAGE = 200;
 /** Safety cap on pages followed per list (a Location has a handful of resources; a week a few hundred bookings). */
 const MAX_PAGES = 10;
 
@@ -31,7 +31,7 @@ export interface Rows<T> {
   truncated: boolean;
 }
 
-async function allPages<T>(read: (cursor: string | undefined) => Promise<Page<T>>): Promise<Rows<T>> {
+export async function allPages<T>(read: (cursor: string | undefined) => Promise<Page<T>>): Promise<Rows<T>> {
   const rows: T[] = [];
   let cursor: string | undefined;
   for (let page = 0; page < MAX_PAGES; page++) {

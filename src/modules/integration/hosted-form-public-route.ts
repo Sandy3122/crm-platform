@@ -40,6 +40,7 @@ import {
   takesFormEntries,
 } from '../../platform/inbound/hosted-form-public.ts';
 import { readHostedSubmission } from '../../platform/inbound/hosted-submission.ts';
+import type { IntakeCounter } from '../../platform/inbound/intake-count.ts';
 import { INBOUND_PROCESS_KIND } from '../../platform/inbound/process.ts';
 import {
   bytesWithoutVisit,
@@ -68,6 +69,8 @@ export interface PublicFormDeps {
   /** this route's own rate limiter (the pre-lookup source limit and the forms' limits) */
   limiter: RateLimiter;
   metrics: MetricsRegistry;
+  /** M15-L2: the lead log's counts of dropped and refused submissions (absent: none are counted) */
+  intake?: IntakeCounter | undefined;
 }
 
 const resolved = new WeakMap<FastifyRequest, PublicHostedForm>();
@@ -120,12 +123,14 @@ export function registerPublicFormRoutes(app: FastifyInstance, deps: PublicFormD
           try {
             limiter.hostedForm(form.formId, form.ratePerMinute, req.ip, form.ratePerSource);
           } catch (e) {
-            if (e instanceof ProblemError)
+            if (e instanceof ProblemError) {
+              deps.intake?.add(form.tenantId, 'hosted_form', form.formId, 'rate_limited');
               log.warn('inbound.hosted_form_rate_limited', {
                 ref_type: 'hosted_form',
                 ref_id: form.formId,
                 status_code: 429,
               });
+            }
             throw e;
           }
           resolved.set(req, form);
@@ -141,6 +146,7 @@ export function registerPublicFormRoutes(app: FastifyInstance, deps: PublicFormD
         if (read.kind === 'invalid') throw new ProblemError('bad_request');
         if (read.kind === 'drop') {
           drops.inc({ form_id: form.formId, outcome: read.reason });
+          deps.intake?.add(form.tenantId, 'hosted_form', form.formId, read.reason);
           return reply.code(202).send(ACCEPTED);
         }
         visitDropped(read.visitRead.outcome ?? 'item', read.visitRead.dropped);
@@ -177,8 +183,10 @@ export function registerPublicFormRoutes(app: FastifyInstance, deps: PublicFormD
           reply.removeHeader('vary');
           throw new ProblemError('not_found');
         }
-        if (stored.kind === 'not_identified')
+        if (stored.kind === 'not_identified') {
+          deps.intake?.add(form.tenantId, 'hosted_form', form.formId, 'not_identified');
           throw new ProblemError('bad_request', { errors: [{ field: 'fields', code: 'not_identified' }] });
+        }
         return reply.code(202).send(ACCEPTED);
       },
     );

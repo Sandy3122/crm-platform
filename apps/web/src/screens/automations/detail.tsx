@@ -7,9 +7,15 @@
 //
 // Designed states: loading, not found (404: the automation is gone or belongs to someone else), not permitted (403),
 // error with a retry, empty run history, and a banner when the safety limit paused it.
+//
+// Delete (PADR-107 point 10) opens the shared Delete dialog, for a draft, an archived and a live automation alike. A live
+// one is archived first in the same call: the dialog says how many waiting runs end, so how many messages are not sent.
+// Its past runs stay in the reports under its name. A standard message is never deleted (it is switched off).
 
-import { Archive, MoreHorizontal, Pause, Play } from 'lucide-react';
+import { useQueryClient } from '@tanstack/react-query';
+import { Archive, MoreHorizontal, Pause, Play, Trash2 } from 'lucide-react';
 import { lazy, type Ref, Suspense, useState } from 'react';
+import { useNavigate } from 'react-router';
 import { api, unwrap } from '@/api/client';
 import { RecordSection } from '@/components/patterns/record-page';
 import { LoadingState } from '@/components/patterns/states';
@@ -21,6 +27,7 @@ import { Select, SelectItem } from '@/components/ui/select';
 import { toast } from '@/components/ui/toast';
 import { formatDateTime } from '@/lib/format';
 import { ConfirmDialog } from '@/records/confirm-dialog';
+import { DeleteDialog } from '@/records/delete-dialog';
 import { LoadMoreFooter } from '@/records/load-more-table';
 import { useLocations } from '@/records/lookups';
 import { RecordList, RecordProblem } from '@/records/record-states';
@@ -31,7 +38,9 @@ import { Fact } from '../settings/unite-parts';
 import {
   alsoKeys,
   archiveWorkflow,
+  LIST_PATH,
   pauseWorkflow,
+  ROOT,
   resumeWorkflow,
   useAutomationWrite,
   useRun,
@@ -74,6 +83,9 @@ const LOADING_LINE = () => t('automations.loading', 'Reading this automation.');
 
 function StateButtons({ workflow }: { workflow: Workflow }) {
   const [archiving, setArchiving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
   // "Turn back on" switches on the version that is live now, which may not be the one that was live when it was paused
   const [resuming, setResuming] = useState<{ version: number } | null>(null);
   const [reading, setReading] = useState(false);
@@ -100,7 +112,10 @@ function StateButtons({ workflow }: { workflow: Workflow }) {
   const system = workflow.system_type !== null;
   const canPause = !system && workflow.status === 'active';
   const canResume = !system && workflow.status === 'paused' && workflow.pause_reason === 'manual';
-  const canArchive = !system && (workflow.status === 'active' || workflow.status === 'paused');
+  const live = workflow.status === 'active' || workflow.status === 'paused';
+  const canArchive = !system && live;
+  const canDelete = !system;
+  const waiting = workflow.run_counts?.waiting ?? 0;
   return (
     <div className="flex flex-col items-end gap-2">
       <div className="flex flex-wrap items-center gap-2">
@@ -124,15 +139,21 @@ function StateButtons({ workflow }: { workflow: Workflow }) {
             {t('automations.pause', 'Pause')}
           </Button>
         ) : null}
-        {canArchive ? (
+        {canArchive || canDelete ? (
           <DropdownMenu>
             <Button variant="outline" aria-label={t('automations.more', 'More actions')}>
               <Icon icon={MoreHorizontal} name="MoreHorizontal" className="size-4" />
             </Button>
             <DropdownMenuContent placement="bottom end">
-              <DropdownMenuItem destructive onAction={() => setArchiving(true)}>
-                <Icon icon={Archive} name="Archive" className="size-4" />
-                {t('automations.archive', 'Archive')}
+              {canArchive ? (
+                <DropdownMenuItem destructive onAction={() => setArchiving(true)}>
+                  <Icon icon={Archive} name="Archive" className="size-4" />
+                  {t('automations.archive', 'Archive')}
+                </DropdownMenuItem>
+              ) : null}
+              <DropdownMenuItem destructive onAction={() => setDeleting(true)}>
+                <Icon icon={Trash2} name="Trash2" className="size-4" />
+                {t('automations.delete', 'Delete')}
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
@@ -161,6 +182,44 @@ function StateButtons({ workflow }: { workflow: Workflow }) {
             }
           })
         }
+      />
+      <DeleteDialog
+        open={deleting}
+        onClose={() => setDeleting(false)}
+        name={workflow.name}
+        thing={t('automations.thing', 'automation')}
+        resource={ROOT}
+        also={alsoKeys(workflow.id)}
+        remove={(h) =>
+          api().DELETE('/v1/workflows/{id}', {
+            params: { path: { id: workflow.id }, header: { 'Idempotency-Key': h.idempotencyKey } },
+          })
+        }
+        warnings={
+          live
+            ? [
+                t(
+                  'automations.delete.live',
+                  'It is switched on, so it is archived first: no new run starts.',
+                ),
+                ...(waiting > 0
+                  ? [
+                      t(
+                        'automations.delete.waiting',
+                        '{count, plural, one {# waiting run ends, so its messages will not be sent.} other {# waiting runs end, so their messages will not be sent.}}',
+                        { count: waiting },
+                      ),
+                    ]
+                  : []),
+                t('automations.delete.history', 'Its past runs stay in the reports under its name.'),
+              ]
+            : []
+        }
+        onDone={() => {
+          // back to the list, and this automation's reads are forgotten (they would answer 404 now)
+          void navigate(LIST_PATH);
+          queryClient.removeQueries({ queryKey: [ROOT, 'workflow', workflow.id] });
+        }}
       />
       <ConfirmDialog
         open={archiving}

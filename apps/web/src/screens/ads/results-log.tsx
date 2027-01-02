@@ -30,6 +30,7 @@ import { entityLabel } from '@/nav/labels';
 import { recordPath } from '@/nav/paths';
 import { EmptyPlace } from '@/records/display';
 import { NONE, SelectField } from '@/records/form-fields';
+import { deletedName } from '@/records/kept-name';
 import { textLink } from '@/records/link-style';
 import { LoadMoreFooter } from '@/records/load-more-table';
 import { useStages } from '@/records/lookups';
@@ -69,7 +70,13 @@ function Row({ r }: { r: AdResultRow }) {
     row: true,
     words: (field, code) => (field === 'state' ? sendAgainWords(code, r.platform) : fieldWords(field, code)),
   });
-  const stage = r.stage_id ? stages.nameOf(r.stage_id) : undefined;
+  // a deleted stage keeps its name on the result (PADR-107 point 5): "Qualified (deleted)"
+  const stage =
+    r.stage_deleted && r.stage_label
+      ? deletedName(r.stage_label)
+      : r.stage_id
+        ? stages.nameOf(r.stage_id)
+        : undefined;
   const again = () =>
     void write.submit({}).then((done) => {
       if (!done) return;

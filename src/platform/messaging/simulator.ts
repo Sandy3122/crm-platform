@@ -121,6 +121,9 @@ export function createSimulatedChannel(opts: {
       }
       if (request.content.kind === 'text') {
         if (request.content.body.trim().length === 0) throw new MessagingError('invalid_request');
+      } else if (request.content.kind === 'media') {
+        // M15-IX group B: a staff file goes by the link the send path made (never without one)
+        if (request.content.link === undefined) throw new MessagingError('invalid_request');
       } else {
         const t = templates.get(tkey(request.content.templateName, request.content.language));
         if (!t) throw new MessagingError('template_unknown');

@@ -36,6 +36,7 @@ import {
   getConversation,
   IDENTIFIER_MAX,
   joinConversationVisit,
+  markConversationSiteVisitor,
   recordInboundMessage,
   recordReply,
 } from '../modules/conversation/index.ts';
@@ -48,6 +49,7 @@ import type {
   KeywordRequest,
   KeywordResult,
   LaterAdRequest,
+  LeadIntakePort,
   MessageRecorded,
   MessageRecordRequest,
   ThreadAnswer,
@@ -56,6 +58,7 @@ import type {
 } from '../platform/inbound/port.ts';
 import { normalizePhone } from '../platform/locale/index.ts';
 import type { Reporting } from '../platform/reporting/index.ts';
+import { createChatLead } from './chat-lead.ts';
 
 export const NEW_CONTACT_NAME = 'WhatsApp contact';
 
@@ -229,8 +232,13 @@ async function resolveThread(clock: Clock, req: ThreadRequest, bus?: EventBus): 
   if (e164 === undefined) return heldThread(c, req.referral, relink, mapped, at);
   const ids = await findContactsByPoint(req.tx, { kind: 'phone', value: e164 });
   if (ids.length > 1) return heldThread(c, req.referral, relink, mapped, at);
-  const contactId = ids[0] ?? (await newContact(c, e164, req.profileName, mapped));
-  return attachedThread(c, contactId, req.referral, relink, mapped, at);
+  const known = ids[0];
+  const contactId = known ?? (await newContact(c, e164, req.profileName, mapped));
+  // M15-S7: whether the number was new to the business (the New / Returning label of a lead from this chat)
+  return {
+    ...(await attachedThread(c, contactId, req.referral, relink, mapped, at)),
+    newContact: known === undefined,
+  };
 }
 
 /** The contact point of the number, found through a Contact that uses it; undefined when nobody uses it. */
@@ -269,6 +277,14 @@ async function recordMessage(clock: Clock, req: MessageRecordRequest): Promise<M
     body: req.body,
     providerMessageId: req.providerMessageId,
     sentAt: req.sentAt,
+    ...(req.content !== undefined
+      ? {
+          content: {
+            kind: req.content.kind,
+            ...(req.content.fileName !== undefined ? { fileName: req.content.fileName } : {}),
+          },
+        }
+      : {}),
   });
   return r === undefined ? undefined : { conversationVersion: r.conversationVersion };
 }
@@ -282,12 +298,13 @@ async function joinVisit(
   req: VisitJoinRequest,
   bus?: EventBus,
   reporting?: Reporting,
-): Promise<void> {
-  await joinConversationVisit(
+): Promise<boolean> {
+  return joinConversationVisit(
     { ...ctxOf(clock, req), ...(bus ? { bus } : {}), ...(reporting ? { reporting } : {}) },
     req.conversationId,
     req.visit,
     req.sentAt,
+    req.marks,
   );
 }
 
@@ -297,9 +314,36 @@ export function createInboundIdentity(deps: {
   bus?: EventBus;
   /** M16-06: a Lead filled from a joined visit marks its reports; without it, none are marked */
   reporting?: Reporting;
+  /**
+   * M15-S7: the one lead intake, for a lead from a new chat (late-bound: the runtime's lead wiring is set after this port); without
+   * it no chat makes a lead
+   */
+  intake?: () => LeadIntakePort | undefined;
 }): InboundIdentityPort {
+  const intake = deps.intake;
   return {
+    ...(intake
+      ? {
+          chatLead: createChatLead({
+            clock: deps.clock,
+            intake,
+            ...(deps.bus ? { bus: deps.bus } : {}),
+            ...(deps.reporting ? { reporting: deps.reporting } : {}),
+          }),
+        }
+      : {}),
     joinVisit: (req) => joinVisit(deps.clock, req, deps.bus, deps.reporting),
+    // M15-S7 amendment B: the website's own id without a recorded visit
+    markSiteVisitor: (req) =>
+      markConversationSiteVisitor(
+        {
+          ...ctxOf(deps.clock, req),
+          ...(deps.bus ? { bus: deps.bus } : {}),
+          ...(deps.reporting ? { reporting: deps.reporting } : {}),
+        },
+        req.conversationId,
+        req.siteVisitorId,
+      ),
     fillLaterAd: (req) => laterAdClick(deps.clock, req),
     resolveThread: (req) => resolveThread(deps.clock, req, deps.bus),
     recordKeyword: (req) => recordKeyword(deps.clock, req),

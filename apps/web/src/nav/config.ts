@@ -282,6 +282,12 @@ export const NAV: NavItem[] = [
         'integrations.view',
       ),
       page(
+        'integrations-website-tracking',
+        'website-tracking',
+        m('nav.integrationsWebsiteTracking', 'Website tracking'),
+        'integrations.view',
+      ),
+      page(
         'integrations-lead-forms',
         'lead-forms',
         m('nav.integrationsLeadForms', 'Lead forms'),
@@ -339,6 +345,7 @@ export const NAV: NavItem[] = [
         path: 'workspace',
         children: [
           page('locations', 'locations', m('nav.locations', 'Locations'), 'locations.view'),
+          page('booking-setup', 'booking-setup', m('nav.bookingSetup', 'Booking setup'), 'scheduling.manage'),
           page(
             'operator-access',
             'operator-access',
@@ -364,6 +371,24 @@ export const NAV: NavItem[] = [
         ],
       },
       {
+        id: 'inbox-settings',
+        label: m('nav.inboxSettings', 'Inbox'),
+        icon: Settings,
+        iconName: 'Settings',
+        path: 'inbox',
+        children: [page('inbox-setup', 'setup', m('nav.inboxSetup', 'Inbox setup'), 'conversations.view')],
+      },
+      {
+        id: 'ai-settings',
+        label: m('nav.aiSettings', 'AI'),
+        icon: Settings,
+        iconName: 'Settings',
+        path: 'ai',
+        children: [
+          page('ai-assistant', 'assistant', m('nav.aiAssistant', 'AI assistant'), 'ai.assistant.manage'),
+        ],
+      },
+      {
         id: 'data',
         label: m('nav.data', 'Data'),
         icon: Settings,
@@ -378,6 +403,7 @@ export const NAV: NavItem[] = [
             m('nav.erasureReview', 'Erasure review'),
             'retention.manage',
           ),
+          page('lead-log', 'lead-log', m('nav.leadLog', 'Lead log'), 'integrations.view'),
         ],
       },
       {
@@ -394,6 +420,7 @@ export const NAV: NavItem[] = [
             m('nav.customFields', 'Custom fields'),
             'custom_fields.manage',
           ),
+          page('tags', 'tags', m('nav.tags', 'Tags'), 'contacts.manage'),
         ],
       },
       {

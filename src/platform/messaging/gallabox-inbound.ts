@@ -13,7 +13,7 @@
 // documented Gallabox example carries one, M4-05).
 //
 // This function never throws and never copies a body into an error: a bad body gives `unrecognised` with a fixed code.
-import type { InboundEvent } from './inbound.ts';
+import type { InboundEvent, MessageContent } from './inbound.ts';
 import type { ContactRef, MessageStatus } from './types.ts';
 
 type Obj = Record<string, unknown>;
@@ -35,7 +35,11 @@ const STATUS: ReadonlyMap<string, MessageStatus> = new Map<string, MessageStatus
   ['error', 'failed'],
 ]);
 
-/** The message types a patient can send us. Anything else is parked until it is handled on purpose (M4-05). */
+/**
+ * The message types a customer can send us. Anything else (a reaction, an edited message or poll, which Meta sends as
+ * `unsupported`, an order, a system notice, a type with no name) is parked as `unsupported_type` until it is handled on
+ * purpose (M4-05; kept so by M15-WA-M).
+ */
 const MESSAGE_TYPES: ReadonlySet<string> = new Set([
   'text',
   'image',
@@ -101,12 +105,15 @@ function textOf(messageType: string, wa: Obj): string | undefined {
   return undefined;
 }
 
-function profileName(contact: unknown): string | undefined {
-  if (!isObj(contact) || typeof contact.name !== 'string') return undefined;
-  // Control characters, the invisible characters that reorder or hide text (bidi marks and overrides, zero-width, line
-  // and paragraph separators, byte order mark) become spaces, and a leading =, +, - or @ is dropped so the name can never
-  // be read as a formula when it is exported to a spreadsheet.
-  const spaced = contact.name.replace(
+/**
+ * A short line of text from a person (a profile name, a file name): control characters and the invisible characters that
+ * reorder or hide text (bidi marks and overrides, zero-width, line and paragraph separators, byte order mark) become
+ * spaces, and a leading =, +, - or @ is dropped so it can never be read as a formula when it is exported to a
+ * spreadsheet. Undefined when nothing is left or it is longer than `max` (nothing is cut and guessed).
+ */
+function cleanLine(v: unknown, max: number): string | undefined {
+  if (typeof v !== 'string') return undefined;
+  const spaced = v.replace(
     // biome-ignore lint/suspicious/noControlCharactersInRegex: removing control characters is the point
     /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g,
     ' ',
@@ -115,7 +122,52 @@ function profileName(contact: unknown): string | undefined {
     .replace(/^[\s=+\-@]+/, '')
     .replace(/\s+/g, ' ')
     .trim();
-  return clean.length > 0 && clean.length <= NAME_MAX ? clean : undefined;
+  return clean.length > 0 && clean.length <= max ? clean : undefined;
+}
+
+function profileName(contact: unknown): string | undefined {
+  return isObj(contact) ? cleanLine(contact.name, NAME_MAX) : undefined;
+}
+
+const CAPTION_MAX = 4096;
+const FILE_NAME_MAX = 255;
+
+/**
+ * M15-WA-M (owner, 2027-01-01): what a message that is not plain text carries, in the words a chat line needs ("Photo",
+ * "Voice note", "File: <name>", with the caption). Read from Meta's message object, which Gallabox's `whatsapp` object
+ * follows (its only documented inbound example, and its send bodies, use Meta's type names): `image`, `video` and
+ * `document` have `caption`; `document` has `filename` (Meta) and we also accept `fileName` (Gallabox's own camelCase
+ * style, NOT documented for inbound); `audio.voice` is true for a voice note (Meta; a body without it reads as audio).
+ * Nothing else is read: no media id, link, hash or size (a media link is signed and short-lived; downloading media is a
+ * follow-up). The caption and the file name are the person's own words: personal data, never logged.
+ */
+function contentOf(messageType: string, wa: Obj): MessageContent | undefined {
+  const media = isObj(wa[messageType]) ? (wa[messageType] as Obj) : {};
+  const caption =
+    typeof media.caption === 'string' && media.caption.trim() !== ''
+      ? str(media.caption, CAPTION_MAX)
+      : undefined;
+  const withCaption = caption !== undefined ? { caption } : {};
+  switch (messageType) {
+    case 'image':
+    case 'video':
+      return { kind: messageType, ...withCaption };
+    case 'document': {
+      const fileName = cleanLine(media.filename, FILE_NAME_MAX) ?? cleanLine(media.fileName, FILE_NAME_MAX);
+      return { kind: 'document', ...withCaption, ...(fileName !== undefined ? { fileName } : {}) };
+    }
+    case 'audio':
+      return { kind: media.voice === true ? 'voice' : 'audio' };
+    case 'sticker':
+    case 'location':
+    case 'contacts':
+      return { kind: messageType };
+    case 'button':
+    case 'interactive':
+      return { kind: 'reply' };
+    default:
+      return undefined; // a text message: its words are `text`
+  }
 }
 
 /**
@@ -197,6 +249,7 @@ export function parseGallaboxInbound(body: unknown): InboundEvent {
       messageType,
       text,
       replyPayload: replyPayloadOf(messageType, wa),
+      content: contentOf(messageType, wa),
       at: parseGallaboxTime(wa.time),
     };
   }
@@ -236,4 +289,44 @@ export function parseGallaboxInbound(body: unknown): InboundEvent {
   }
 
   return { kind: 'unrecognised', reason: 'unknown_shape' };
+}
+
+/** M15-S111: the message types whose media we save (a location, a contact card and a reply carry no file). */
+const MEDIA_TYPES: ReadonlySet<string> = new Set(['image', 'sticker', 'audio', 'video', 'document']);
+const MEDIA_LINK_MAX = 2048;
+
+/** Where a received photo, voice note, video, sticker or file can be fetched from, read only by the media work. */
+export interface GallaboxMediaRef {
+  readonly providerMessageId: string;
+  /** an absolute https address, or undefined when the body carries none we can use */
+  readonly url: string | undefined;
+  /** the type the sender's side declared (`mime_type`, or Gallabox's `mimeType`); checked again against the file */
+  readonly declaredMime: string | undefined;
+}
+
+const httpsLink = (v: unknown): string | undefined => {
+  const s = str(v, MEDIA_LINK_MAX);
+  return s !== undefined && /^https:\/\/[^\s]+$/i.test(s) ? s : undefined;
+};
+
+/**
+ * M15-S111: the media link of a stored `Message.Received` body. Read from the raw inbox entry by the media work ONLY, at the
+ * moment it fetches the file; never copied into an event, a row, a work item or a log. Meta's message object has `url` (a
+ * signed link that needs Meta's access token, which Gallabox holds, not us) and `id`; Gallabox's own media objects use `path`
+ * (its send bodies) and may use `link`. NOT verified for an inbound message (docs/build/TASKS-M15.md M15-S111): the first
+ * absolute https address among `url`, `link` and `path` is used, with no credentials; a relative `path` or none gives
+ * `url: undefined` and the message is marked "could not be loaded".
+ */
+export function gallaboxMediaOf(body: unknown): GallaboxMediaRef | undefined {
+  if (!isObj(body) || !isObj(body.whatsapp)) return undefined;
+  const providerMessageId = str(body.id);
+  const type = str(body.whatsapp.type);
+  if (!providerMessageId || type === undefined || !MEDIA_TYPES.has(type)) return undefined;
+  const media = isObj(body.whatsapp[type]) ? (body.whatsapp[type] as Obj) : {};
+  const mime = str(media.mime_type, 200) ?? str(media.mimeType, 200);
+  return {
+    providerMessageId,
+    url: httpsLink(media.url) ?? httpsLink(media.link) ?? httpsLink(media.path),
+    declaredMime: mime,
+  };
 }

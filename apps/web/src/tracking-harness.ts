@@ -23,17 +23,27 @@ export interface Visit {
   latest?: Touch;
   click_ids?: Record<string, string>;
   clicked_at?: string;
+  site_visitor_id?: string;
+  whatsapp_ref?: string;
 }
 export interface Tracking {
   version: number;
   getVisit(): Visit | null;
   consent(yes: unknown): void;
   whatsapp(url: string): string;
+  ready(cb: (info: { loaded: boolean; whatsapp: string }) => void): void;
+}
+/** the settings answer's WhatsApp part (M15-S7, PADR-105) */
+export interface WhatsappPart {
+  mode: string;
+  numbers: string[];
+  site_id: { source: string; name: string; pattern: string } | null;
 }
 export interface Settings {
   consent: string;
   values: string[];
   clicks: string[];
+  whatsapp?: WhatsappPart;
 }
 export type Answer = Settings | 'down' | 'hang' | 'bad-json' | number;
 
@@ -60,13 +70,18 @@ export class Site {
   writes = 0;
   removes = 0;
   cookieReads = 0;
+  /** sessionStorage of the tab */
+  session = new Map<string, string>();
   get touched(): number {
     return this.reads + this.writes + this.removes;
   }
 }
 
 export interface Page {
-  win: { crmTracking?: Tracking; crmTrackingConsent?: boolean };
+  win: { crmTracking?: Tracking; crmTrackingConsent?: boolean; open?: (...a: unknown[]) => unknown } & Record<
+    string,
+    unknown
+  >;
   sent: { url: string; init: Record<string, unknown> }[];
   tracking: Tracking;
   visit(): Visit | null;
@@ -76,9 +91,24 @@ export interface Page {
   stopped(): number;
   /** a person presses a link (an <a data-crm-whatsapp> by default): the address the browser opens, read after the page's
    *  listeners ran (a link made with `link()` can be pressed again and read after the script's timer ran) */
-  press(href: string | Link, opts?: { marked?: boolean; type?: string; button?: number }): string;
-  /** a link on the page, as the script sees it */
-  link(href: string | null): Link;
+  press(
+    href: string | Link,
+    opts?: {
+      marked?: boolean;
+      type?: string;
+      button?: number;
+      /** the page's own click code (another tracker), run after the document's listeners and before window's */
+      during?: () => void;
+    },
+  ): string;
+  /** a link on the page, as the script sees it (marked with data-crm-whatsapp unless `marked` is false) */
+  link(href: string | null, opts?: { marked?: boolean }): Link;
+  /** the page calls window.open; what the browser's own window.open was called with */
+  openWindow(...args: unknown[]): unknown[][];
+  /** every call of the browser's own window.open, in order */
+  opened: unknown[][];
+  /** the visitor leaves the tab: pagehide and visibilitychange to hidden */
+  hide(): void;
   /** the stored record, parsed */
   record(): Record<string, unknown> | undefined;
 }
@@ -92,7 +122,7 @@ export interface Link {
   writes: string[];
 }
 
-function makeLink(href: string | null): Link {
+function makeLink(href: string | null, marked = true): Link {
   let attr = href;
   const a: Link = {
     get href() {
@@ -105,7 +135,8 @@ function makeLink(href: string | null): Link {
         a.writes.push(v);
       }
     },
-    closest: (sel) => (sel === 'a[data-crm-whatsapp]' ? a : null),
+    closest: (sel) =>
+      sel === 'a[data-crm-whatsapp]' ? (marked ? a : null) : sel === 'a[href]' && attr !== null ? a : null,
     writes: [],
   };
   return a;
@@ -131,6 +162,8 @@ export async function open(
     tapFetch?: 'throws' | 'down' | 'hang' | 'nopromise';
     /** a random source that gives ten equal bytes (a broken one) */
     flatRandom?: boolean;
+    /** the browser's own window.open throws (a page that broke it) */
+    openThrows?: boolean;
   } = {},
 ): Promise<Page> {
   const sent: Page['sent'] = [];
@@ -174,6 +207,24 @@ export async function open(
       return storage;
     },
   });
+  Object.defineProperty(win, 'sessionStorage', {
+    configurable: true,
+    get() {
+      if (site.blocked) throw new DOMException('denied', 'SecurityError');
+      return { getItem: (k: string) => site.session.get(k) ?? null };
+    },
+  });
+  // the browser's window.open: records what it was called with
+  const opened: unknown[][] = [];
+  win.open = function (this: unknown, ...a: unknown[]) {
+    opened.push(a);
+    if (opts.openThrows) throw new TypeError('blocked');
+    return null;
+  };
+  const winListeners: Record<string, ((e: unknown) => void)[]> = {};
+  win.addEventListener = (type: string, fn: (e: unknown) => void) => {
+    winListeners[type] = [...(winListeners[type] ?? []), fn];
+  };
   if (opts.consentFlag) win.crmTrackingConsent = true;
   if (opts.consentOff) win.crmTrackingConsent = false;
   const key = opts.key === undefined ? KEY : opts.key;
@@ -189,6 +240,7 @@ export async function open(
     },
     querySelector: () => null,
     referrer: opts.referrer ?? '',
+    visibilityState: 'visible',
     get cookie() {
       site.cookieReads++;
       return site.cookies;
@@ -223,17 +275,30 @@ export async function open(
     },
     visit: () => (win.crmTracking as Tracking).getVisit(),
     taps: () => sent.filter((r) => r.url.endsWith('/whatsapp-taps')),
-    link: (href) => makeLink(href),
+    link: (href, o = {}) => makeLink(href, o.marked !== false),
+    opened,
+    openWindow: (...args) => {
+      (win.open as (...a: unknown[]) => unknown)(...args);
+      return opened;
+    },
+    hide: () => {
+      doc.visibilityState = 'hidden';
+      for (const fn of winListeners.pagehide ?? []) fn({});
+      for (const fn of listeners.visibilitychange ?? []) fn({});
+    },
     press: (target, o = {}) => {
       // as a browser: the click goes to the link, whose address is read after the page's listeners ran
-      const a = typeof target === 'string' ? makeLink(target) : target;
+      const a = typeof target === 'string' ? makeLink(target, o.marked !== false) : target;
       const e = {
-        target: o.marked === false ? { closest: () => null } : a,
+        target: a,
         button: o.button ?? (o.type === 'auxclick' ? 1 : 0),
         preventDefault: () => stopped++,
         stopPropagation: () => stopped++,
       };
+      // capture on the document, then the page's own code on the link, then the bubble listeners of window
       for (const fn of listeners[o.type ?? 'click'] ?? []) fn(e);
+      o.during?.();
+      for (const fn of winListeners[o.type ?? 'click'] ?? []) fn(e);
       return a.href;
     },
     stopped: () => stopped,

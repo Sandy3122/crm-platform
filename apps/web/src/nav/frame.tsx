@@ -66,7 +66,7 @@ function SettingsNav({ item }: { item: NavItem }) {
   return (
     <nav
       aria-label={label(item.label)}
-      className="hidden w-60 shrink-0 border-e border-[var(--color-line)] bg-[var(--color-surface)] md:block"
+      className="hidden w-52 shrink-0 border-e border-[var(--color-line)] bg-[var(--color-surface)] md:block lg:w-60"
     >
       <div className="sticky top-0 max-h-[calc(100dvh-3rem)] overflow-y-auto px-2 py-4">
         <h2 className="px-2.5 pb-2 text-[length:var(--text-lg)] font-semibold text-[var(--color-ink)]">

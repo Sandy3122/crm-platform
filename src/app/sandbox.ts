@@ -18,6 +18,7 @@ import {
   type ProvisionedBy,
   ProvisioningIncomplete,
   ProvisioningRefused,
+  type ProvisioningStep,
 } from './provision.ts';
 import { loadSandboxData, SANDBOX_DATA_LOADED, SandboxDataRefused } from './sandbox-data.ts';
 
@@ -193,20 +194,24 @@ export async function createSandbox(
   const mine = state === 'none' && (await makeTenant(db, tenantId, i, clock));
   // the faster run may have been for a clinic, or have ended meanwhile: asked again before anything is written
   if (!mine) await sandboxState(db, keys, tenantId, i);
+  let step: ProvisioningStep = 'claim';
   try {
     await claimSandbox(db, tenantId, i.by);
+    step = 'admin';
     let admin = (await readInside(db, tenantId)).admin;
     // An admin found only now was made by a run that came after the check above (or, for a repeat, by an earlier one): it
     // is ours only when it has this run's address. Without this a second address got "Done" for a sandbox it never joined.
     if (admin !== undefined) await sandboxState(db, keys, tenantId, i);
     else admin = await firstAdmin(db, keys, tenantId, i);
+    step = 'finish';
     await finishTenant(db, { tenantId, adminMembershipId: admin }, clock);
+    step = 'sample_data';
     const currency = i.country === 'IN' ? 'INR' : 'AED';
     await loadSandboxData({ db, clock }, { tenantId, membershipId: admin, currency });
     return { tenantId, made: true };
   } catch (e) {
     if (e instanceof SandboxDataRefused) throw new ProvisioningRefused(e.code, e.message);
     if (e instanceof ProvisioningRefused || e instanceof ProvisioningIncomplete) throw e;
-    throw new ProvisioningIncomplete(tenantId, e);
+    throw new ProvisioningIncomplete(tenantId, e, step);
   }
 }

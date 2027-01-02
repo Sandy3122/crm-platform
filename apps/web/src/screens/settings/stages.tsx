@@ -15,6 +15,7 @@ import { lower, t } from '@/records/t';
 import { useWrite } from '@/records/write';
 import { type ChoiceKind, ChoiceList, type ChoiceRow, readRows } from './choice-list';
 import { etagOfVersion } from './choice-rules';
+import { settingDeletion } from './setting-delete';
 
 type Stage = components['schemas']['InquiryStage'] & ChoiceRow;
 
@@ -207,6 +208,11 @@ const kind = (): ChoiceKind<Stage> => {
     ),
     tableFrom: 'wide',
     note: <QualifiedNote lead={lead} />,
+    deletion: {
+      ...settingDeletion('inquiry-stages'),
+      // a move never reopens or closes a lead: only a stage of the same category may take its place
+      sameKind: (candidate, stage) => candidate.category === stage.category,
+    },
     fetch: () => readRows(() => api().GET('/v1/inquiry-stages')) as Promise<Stage[]>,
     create: (body, h) =>
       api().POST('/v1/inquiry-stages', {

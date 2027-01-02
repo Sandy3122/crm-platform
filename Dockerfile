@@ -13,24 +13,29 @@
 # Base images, fixed by digest (multi-platform index), read 2026-12-26:
 #   node:26.15.1-trixie-slim                   Node.js 26 "Lithium", Active LTS since 2026-10-28 (PADR-069 point 1)
 #   gcr.io/distroless/nodejs26-debian13:nonroot  Node.js 26 with no shell and no package manager; user 65532
-#   nginxinc/nginx-unprivileged:stable-alpine  nginx 1.30 as user 101 on port 8080
+#   nginx:1.30.7-alpine         nginx 1.30.7 (the unprivileged image still had 1.30.6, with critical findings, on 2026-12-30);
+#                               run as its user nginx (101) on port 8080: nginx.conf keeps pid and temporary files in /tmp
 # To update one: `docker buildx imagetools inspect <name:tag>`, take the top "Digest", change it here, run try.sh.
 
 ARG NODE_BUILD=node:26.15.1-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e
 ARG NODE_RUN=gcr.io/distroless/nodejs26-debian13:nonroot@sha256:1999add58ac3e8267655ac284abb7a518edd4bc39c2d41fa77beb50844421661
-ARG NGINX_RUN=nginxinc/nginx-unprivileged:stable-alpine@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03
+ARG NGINX_RUN=nginx:1.30.7-alpine@sha256:caf4e1e032a20f9c3c5e28fc7f25ffd768ad8677b4975c54193075997b3a97e3
 
 # ---- the certificate bundle of Amazon RDS ---------------------------------------------------------------------------
 # Downloaded only from AWS's own address and checked against the sha256 written below; a different file stops the build.
-# OPEN (M15-B1): the checksum is not recorded yet. AWS publishes no checksum for this file, so it must be taken from a
-# download of this exact address over HTTPS, done twice from two networks with the same result, with the certificates
-# inside read once (`openssl x509 -noout -subject -enddate`: only Amazon RDS root authorities). Until then the zeros below
-# make every build of `app` and `ops` stop here, on purpose. Certificate checking is never switched off instead.
+# Checksum recorded 2026-12-30 (M15-B1). AWS publishes no checksum for this file, so it was taken from two downloads of
+# this exact address over HTTPS from two networks (a desktop in India; the starter's server in AWS Mumbai, through Session
+# Manager), both with this sha256 and 114 certificates. The certificates were read once (`openssl x509 -noout -subject
+# -issuer`): every one is a self-signed "Amazon RDS <region> Root CA" of Amazon Web Services, Inc. When AWS changes the
+# file, builds stop here: repeat both downloads and the reading, then change the line. Certificate checking is never
+# switched off instead.
 # tools/images/try.sh replaces this stage with a stand-in file for a laptop run (`--build-context rds-ca=...`); such an
 # image is labelled "not for release" and must never be pushed.
 # The global bundle holds the authorities of every region, so one image works in Mumbai and in Hyderabad (recovery).
 FROM scratch AS rds-ca
-ADD --checksum=sha256:0000000000000000000000000000000000000000000000000000000000000000 \
+# ADD saves a downloaded file readable by root only: the stages below copy it with --chmod=0755 for their non-root user
+# (0755, not 0444: --chmod also sets the folder it creates, /etc/ssl/rds, which must stay open)
+ADD --checksum=sha256:90a6f1a7978a1b1b096dca6c57511ca48d3b8cf052f8e704baf358f34ea2f21b \
     https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem /global-bundle.pem
 
 # ---- packages -------------------------------------------------------------------------------------------------------
@@ -67,7 +72,7 @@ WORKDIR /app
 COPY --from=deps-prod /src/package.json ./package.json
 COPY --from=deps-prod /src/node_modules ./node_modules
 COPY --from=build-app /src/dist ./dist
-COPY --from=rds-ca /global-bundle.pem /etc/ssl/rds/global-bundle.pem
+COPY --from=rds-ca --chmod=0755 /global-bundle.pem /etc/ssl/rds/global-bundle.pem
 ENV NODE_ENV=production
 # set by the task definition (D7): PGSSLMODE=verify-full and NODE_EXTRA_CA_CERTS=/etc/ssl/rds/global-bundle.pem
 USER 65532:65532
@@ -95,6 +100,10 @@ RUN npm run build -w @crm/web \
 
 # ---- web ------------------------------------------------------------------------------------------------------------
 FROM ${NGINX_RUN} AS web
+# The pinned base can be behind Alpine's security fixes (on 2026-12-30 the scan found 39 fixable high or critical ones,
+# nginx itself among them): take the fixed packages at build time; the scan before every push must then find none.
+USER root
+RUN apk upgrade --no-cache
 COPY tools/images/nginx.conf /etc/nginx/nginx.conf
 COPY --from=build-web /out/headers /etc/nginx/crm
 COPY --from=build-web /out/html /usr/share/nginx/html
@@ -126,12 +135,14 @@ COPY --from=deps-ops /src/package.json /src/package-lock.json ./
 COPY --from=deps-ops /src/node_modules ./node_modules
 COPY .gmrc tsconfig.json ./
 COPY migrations/committed ./migrations/committed
+# a migration written by `db:commit` on a developer's machine is owner-read-only (0440): the image's user must read every one
+RUN chmod -R a+rX migrations/committed
 COPY src ./src
 COPY tools/env.ts ./tools/env.ts
 COPY tools/dev/seed-guard.ts ./tools/dev/seed-guard.ts
 COPY tools/db ./tools/db
 COPY tools/ops ./tools/ops
-COPY --from=rds-ca /global-bundle.pem /etc/ssl/rds/global-bundle.pem
+COPY --from=rds-ca --chmod=0755 /global-bundle.pem /etc/ssl/rds/global-bundle.pem
 ENV NODE_ENV=production
 USER node
 STOPSIGNAL SIGTERM

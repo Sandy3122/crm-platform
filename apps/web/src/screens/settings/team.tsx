@@ -214,6 +214,79 @@ function placeLabel(place: Place, names: Map<string, string>): string {
   }
 }
 
+/**
+ * Cancel invite (M15-DEL3, PADR-107 point 10): DELETE /v1/memberships/invites/{id}. Shown only where the member list says
+ * an invite is waiting (`invite_pending`, M15-DEL-F); a 404 (cancelled or used in the meantime) is still said in words. A
+ * person who never joined leaves the list with it.
+ */
+/** The "Invite someone" button: where focus goes when a cancelled invite takes its row away. */
+const INVITE_BUTTON_ID = 'team-invite-button';
+
+function CancelInvite({ member, who }: { member: Member; who: string }) {
+  const [open, setOpen] = useState(false);
+  const write = useWrite<Record<string, never>, unknown>({
+    resource: 'members',
+    recordId: member.id,
+    precondition: 'none',
+    place: () => null,
+    messageFor: (error) =>
+      error.status === 404
+        ? t(
+            'settings.team.cancelInvite.none',
+            'No invite is waiting for this person any more: they have just joined, or the invite was cancelled.',
+          )
+        : error.status === 403
+          ? t(
+              'settings.team.cancelInvite.forbidden',
+              'You cannot cancel this invite: you would take away a role you could not give yourself.',
+            )
+          : null,
+    send: (_body, h) =>
+      api().DELETE('/v1/memberships/invites/{id}', {
+        params: { path: { id: member.id }, header: { 'Idempotency-Key': h.idempotencyKey } },
+      }),
+  });
+  return (
+    <>
+      <Button
+        variant="ghost"
+        size="sm"
+        aria-label={t('settings.team.cancelInvite.named', 'Cancel invite for {who}', { who })}
+        onPress={() => setOpen(true)}
+      >
+        {t('settings.team.cancelInvite', 'Cancel invite')}
+      </Button>
+      <ConfirmDialog
+        open={open}
+        // the row (or its button) goes with the invite: focus moves to "Invite someone", never to the page
+        fallbackFocus={() => document.getElementById(INVITE_BUTTON_ID)}
+        onClose={() => {
+          write.reset();
+          setOpen(false);
+        }}
+        title={t('settings.team.cancelInvite.title', 'Cancel the invite for {who}?', { who })}
+        description={t(
+          'settings.team.cancelInvite.description',
+          'The invite link stops working. If this person never joined, they are taken off the list too.',
+        )}
+        confirmLabel={t('settings.team.cancelInvite.confirm', 'Cancel invite')}
+        pendingLabel={t('settings.team.cancelInvite.pending', 'Cancelling…')}
+        cancelLabel={t('settings.team.cancelInvite.keep', 'Keep invite')}
+        destructive
+        write={write}
+        onConfirm={() =>
+          void write.submit({}).then((done) => {
+            if (done) {
+              setOpen(false);
+              toast(t('settings.team.cancelInvite.done', 'Invite cancelled'));
+            }
+          })
+        }
+      />
+    </>
+  );
+}
+
 function RowActions({ member }: { member: Member }) {
   const editable = useMemo(() => rowsOf(member) !== null, [member]);
   const [editing, setEditing] = useState(false);
@@ -231,6 +304,7 @@ function RowActions({ member }: { member: Member }) {
             : t('settings.team.editRoles', 'Roles')}
         </Button>
       ) : null}
+      {member.invite_pending ? <CancelInvite member={member} who={who} /> : null}
       {active ? (
         <Button variant="ghost" size="sm" onPress={() => setConfirming(true)}>
           {t('settings.team.deactivate', 'Deactivate')}
@@ -409,7 +483,12 @@ export function Component() {
         header: t('settings.team.col.status', 'Status'),
         cell: ({ row }) =>
           row.original.status === 'active' ? (
-            <Badge variant="outline">{t('settings.team.active', 'Active')}</Badge>
+            <span className="flex flex-wrap items-center gap-1">
+              <Badge variant="outline">{t('settings.team.active', 'Active')}</Badge>
+              {row.original.invite_pending ? (
+                <Badge variant="secondary">{t('settings.team.inviteWaiting', 'Invite waiting')}</Badge>
+              ) : null}
+            </span>
           ) : (
             <Badge variant="secondary">{t('settings.team.removed', 'Deactivated')}</Badge>
           ),
@@ -454,7 +533,7 @@ export function Component() {
       )}
       {...(list.status === 'success' && !list.hasNextPage ? { count: rows.length } : {})}
       actions={
-        <Button onPress={() => setInviting(true)}>
+        <Button id={INVITE_BUTTON_ID} onPress={() => setInviting(true)}>
           <Icon icon={UserPlus} name="UserPlus" className="size-4" />
           {t('settings.team.invite', 'Invite someone')}
         </Button>

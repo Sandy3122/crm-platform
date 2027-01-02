@@ -17,7 +17,7 @@ import type { Clock } from '../../platform/clock/index.ts';
 import { sql, type TenantTx } from '../../platform/db/index.ts';
 import type { FeedOrigin } from '../../platform/db/schema.ts';
 import { isEventOrigin } from '../../platform/events/index.ts';
-import { recordChange } from '../../platform/feed/index.ts';
+import { recordChange, recordChanges } from '../../platform/feed/index.ts';
 import { ProblemError } from '../../platform/http/problems.ts';
 import { isUuid, uuidv7 } from '../../platform/ids.ts';
 import { checkCap, enforce, type PlanLimits } from '../../platform/limits/index.ts';
@@ -353,4 +353,53 @@ export async function moveContactTags(c: TagCtx, loserId: string, survivorId: st
 export async function deleteContactTags(tx: TenantTx, contactIds: string[]): Promise<void> {
   if (contactIds.length === 0) return;
   await tx.db.deleteFrom('contact.contact_tag').where('contact_id', 'in', contactIds).execute();
+}
+
+/** How many Contacts carry each tag (the tags screen, PADR-107 point 8): tag id -> count, counts only. */
+export async function tagContactCounts(tx: TenantTx): Promise<Map<string, number>> {
+  const r = await sql<{ tag_id: string; n: number }>`
+    select tag_id, count(*)::int as n from contact.contact_tag group by tag_id`.execute(tx.db);
+  return new Map(r.rows.map((x) => [x.tag_id, x.n]));
+}
+
+/**
+ * "Move and delete" of a tag (PADR-107 point 8, as a merge does: PADR-086 point 6): every Contact carrying `fromTagId`
+ * carries `toTagId` afterwards, once (the union; a Contact that had both keeps its own row of `toTagId`), and the rows of
+ * `fromTagId` go. Each such Contact's version goes up with one `updated` feed entry, origin `settings_move`; no business
+ * event (a settings delete starts no automation). Answers how many Contacts it touched.
+ */
+export async function mergeTagInto(
+  tx: TenantTx,
+  registry: WorkRegistry,
+  clock: Clock,
+  fromTagId: string,
+  toTagId: string,
+  correlationId: string,
+): Promise<number> {
+  const now = clock.now();
+  await sql`
+    insert into contact.contact_tag (contact_id, tag_id, added_at, added_by_origin)
+    select contact_id, ${toTagId}, added_at, added_by_origin from contact.contact_tag where tag_id = ${fromTagId}
+    on conflict (tenant_id, contact_id, tag_id) do nothing`.execute(tx.db);
+  const gone = await sql<{ contact_id: string }>`
+    delete from contact.contact_tag where tag_id = ${fromTagId} returning contact_id`.execute(tx.db);
+  const ids = gone.rows.map((r) => r.contact_id).sort();
+  if (ids.length === 0) return 0;
+  const bumped = await sql<{ id: string; version: number }>`
+    update contact.contact set version = version + 1, updated_at = ${now}
+     where id = any(${ids}::uuid[]) returning id, version`.execute(tx.db);
+  await recordChanges(
+    tx,
+    registry,
+    clock,
+    bumped.rows.map((r) => ({
+      entityType: 'contact' as const,
+      entityId: r.id,
+      entityVersion: r.version,
+      op: 'updated' as const,
+      origin: 'settings_move' as const,
+    })),
+    correlationId,
+  );
+  return ids.length;
 }

@@ -13,8 +13,8 @@ variable "name_prefix" {
   type        = string
 
   validation {
-    condition     = contains(["crm-org", "crm-np", "crm-live", "crm-bak"], var.name_prefix)
-    error_message = "name_prefix is crm-org, crm-np, crm-live or crm-bak."
+    condition     = contains(["crm-org", "crm-np", "crm-live", "crm-bak", "crm-st"], var.name_prefix)
+    error_message = "name_prefix is crm-org, crm-np, crm-live, crm-bak or crm-st (the starter, PADR-104)."
   }
 }
 

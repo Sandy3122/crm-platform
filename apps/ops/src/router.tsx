@@ -13,7 +13,6 @@ import { PeoplePage } from '@ops/pages/people';
 import { PlatformEmailPage } from '@ops/pages/platform/email';
 import { PlatformIndexPage } from '@ops/pages/platform/index';
 import { PlatformMaintenancePage } from '@ops/pages/platform/maintenance';
-import { PlatformSettingsPage } from '@ops/pages/platform/settings';
 import { SectionPage } from '@ops/pages/section';
 import { SignInPage } from '@ops/pages/sign-in';
 import { TeamPage } from '@ops/pages/team';
@@ -34,6 +33,10 @@ const later = (page: ReactNode) => (
 
 // The plan editor is for the owner only and is opened rarely: it loads when it is opened, not with the first page.
 const PlansPage = lazy(() => import('@ops/pages/plans').then((m) => ({ default: m.PlansPage })));
+// Platform settings (sign-up limit, Unite live hosts) is opened rarely too: it loads when it is opened (ops entry budget, M15).
+const PlatformSettingsPage = lazy(() =>
+  import('@ops/pages/platform/settings').then((m) => ({ default: m.PlatformSettingsPage })),
+);
 
 export const routes: RouteObject[] = [
   { path: '/sign-in', element: <SignInPage /> },
@@ -54,7 +57,7 @@ export const routes: RouteObject[] = [
       { path: 'team', element: <TeamPage /> },
       // M17-20 / M17-21: the Platform pages (owners)
       { path: 'platform', element: <PlatformIndexPage /> },
-      { path: 'platform/settings', element: <PlatformSettingsPage /> },
+      { path: 'platform/settings', element: later(<PlatformSettingsPage />) },
       { path: 'platform/maintenance', element: <PlatformMaintenancePage /> },
       { path: 'platform/email', element: <PlatformEmailPage /> },
       // the plan editor (M17-08): owner only, under Platform

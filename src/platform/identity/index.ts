@@ -12,7 +12,7 @@ import type { Clock } from '../clock/index.ts';
 import { operatorIssuers } from '../config/index.ts';
 import type { Database, PlatformTx, TenantTx } from '../db/index.ts';
 import { isUuid, uuidv7 } from '../ids.ts';
-import { isPlainAddress, type Mailer } from '../mail/index.ts';
+import { isPlainAddress, type Mailer, mailErrorCode } from '../mail/index.ts';
 import { isLocationLabel, listOperatorAccessLocations, locationAllowedBy } from '../security/index.ts';
 import { open, seal } from '../security/seal.ts';
 import {
@@ -185,8 +185,8 @@ export interface EmailCodeProviderDeps {
   clock: Clock;
   mailer: Mailer;
   keys: IdentityKeys;
-  /** called with no detail when a mail could not be sent (log an event code; never the address) */
-  onMailFailure?: () => void;
+  /** called with the sender's error code (mailErrorCode: EAUTH, ETLS, ... or 'error') when a mail could not be sent; never the address */
+  onMailFailure?: (mailCode: string) => void;
 }
 
 export function createEmailCodeProvider(deps: EmailCodeProviderDeps): IdentityProvider {
@@ -233,7 +233,7 @@ export function createEmailCodeProvider(deps: EmailCodeProviderDeps): IdentityPr
 
       // After the response path is decided: mail latency must not tell known from unknown addresses.
       if (send) {
-        void mailer.sendLoginCode({ to: email, code }).catch(() => deps.onMailFailure?.());
+        void mailer.sendLoginCode({ to: email, code }).catch((e) => deps.onMailFailure?.(mailErrorCode(e)));
       }
     },
 

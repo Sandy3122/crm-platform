@@ -58,6 +58,9 @@ import {
 } from './whatsapp-words';
 
 const QUIET = 'text-[length:var(--text-sm)] text-[var(--color-muted)]';
+/** a warning line (the page's warning tokens): something to know, never a block */
+const WARN =
+  'rounded-[var(--radius-panel)] border border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_8%,transparent)] p-3 text-[length:var(--text-sm)] text-[var(--color-ink)]';
 const ROW =
   'flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-[var(--color-line)] py-3 last:border-b-0';
 
@@ -304,7 +307,7 @@ function TemplateRow({
   template: Template;
   whenOf: (iso: string | null) => string | null;
 }) {
-  const [choice, setChoice] = useState<'transactional' | 'marketing' | null>(null);
+  const [choice, setChoice] = useState<'transactional' | 'marketing' | null>(template.platform_category);
   const write = useWhatsAppWrite(setTemplateCategory(template.id));
   const labelId = useId();
   const blocked = blockedWords(template.blocked_reason);
@@ -359,11 +362,15 @@ function TemplateRow({
           {t('whatsapp.templates.synced', 'Last checked with WhatsApp: {when}', { when: isolate(synced) })}
         </p>
       ) : null}
-      {template.awaiting_platform_category ? (
+      {/* M15-TPL-E (owner, 2027-01-01): staff may change the category in the CRM on every template, at any time */}
+      <div className="flex flex-col gap-2">
         <div className="flex flex-wrap items-end gap-3">
           <div className="flex flex-col gap-1">
             <span id={labelId} className="text-[length:var(--text-sm)] font-medium text-[var(--color-ink)]">
-              {t('whatsapp.templates.setLabel', 'Platform category')}
+              {t('whatsapp.templates.overrideLabel', 'Category in the CRM (optional)')}
+            </span>
+            <span className={QUIET}>
+              {t('whatsapp.templates.overrideHint', 'Taken from WhatsApp. Change it only if you need to.')}
             </span>
             <div className="w-56 max-w-full">
               <Select
@@ -383,7 +390,7 @@ function TemplateRow({
           </div>
           <Button
             variant="outline"
-            isDisabled={choice === null}
+            isDisabled={choice === null || choice === template.platform_category}
             isPending={write.pending}
             onPress={() =>
               choice &&
@@ -398,10 +405,18 @@ function TemplateRow({
               })
             }
           >
-            {t('whatsapp.templates.set', 'Set platform category')}
+            {t('whatsapp.templates.setCategory', 'Set category')}
           </Button>
         </div>
-      ) : null}
+        {choice === 'transactional' && template.provider_category === 'MARKETING' ? (
+          <p data-category-warning className="text-[length:var(--text-sm)] text-[var(--color-ink)]">
+            {t(
+              'whatsapp.templates.marketingWins',
+              'WhatsApp calls this template Marketing, so it stays Marketing. If you choose Transactional, it is held back and not sent.',
+            )}
+          </p>
+        ) : null}
+      </div>
       <WriteMessage message={write.message} />
     </li>
   );
@@ -424,28 +439,39 @@ export function TemplatesFor({
     <RecordSection
       title={title}
       description={t(
-        'whatsapp.templates.description',
-        'Templates come from WhatsApp. A template can be sent only when it is approved and its category is settled.',
+        'whatsapp.templates.descriptionApproved',
+        'Templates come from WhatsApp. An approved template can be sent at once, with the category WhatsApp gave it.',
       )}
       data-section="templates"
     >
       <Read query={query}>
-        {(rows) =>
-          rows.length === 0 ? (
-            <p data-state="empty" className={QUIET}>
-              {t(
-                'whatsapp.templates.empty',
-                'No templates have arrived from WhatsApp yet. They appear after the next sync.',
-              )}
-            </p>
-          ) : (
-            <ul aria-label={title}>
-              {rows.map((tpl) => (
-                <TemplateRow key={tpl.id} template={tpl} whenOf={whenOf} />
-              ))}
-            </ul>
-          )
-        }
+        {(rows) => (
+          <>
+            {/* M15-S5: no approved template is a warning, never a block: the number works, template messages wait */}
+            {rows.some((tpl) => tpl.status === 'APPROVED') ? null : (
+              <p role="status" data-state="no-approved-templates" className={WARN}>
+                {t(
+                  'whatsapp.templates.noneApproved',
+                  'No approved templates were found for this channel. The number is connected and can receive and answer messages. Messages that need a template, such as reminders, wait until a template is approved in Gallabox.',
+                )}
+              </p>
+            )}
+            {rows.length === 0 ? (
+              <p data-state="empty" className={QUIET}>
+                {t(
+                  'whatsapp.templates.empty',
+                  'No templates have arrived from WhatsApp yet. They appear after the next sync.',
+                )}
+              </p>
+            ) : (
+              <ul aria-label={title}>
+                {rows.map((tpl) => (
+                  <TemplateRow key={tpl.id} template={tpl} whenOf={whenOf} />
+                ))}
+              </ul>
+            )}
+          </>
+        )}
       </Read>
     </RecordSection>
   );

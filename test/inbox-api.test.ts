@@ -13,7 +13,9 @@
 //
 //  GET /v1/conversations                          schema ConversationPage {data: Conversation[], next_cursor}
 //     query: limit (1..200, default 50), cursor, and the new booleans mine, unassigned, held, needs_reply (true = apply)
-//     (existing query params keep working). Filters combine with AND. No totals, never message text.
+//     (existing query params keep working). Filters combine with AND. No totals. Message text only as the row's
+//     `last_message_preview` (PADR-109, owner 2027-01-01): for every caller who sees the row while the business switch is on,
+//     never in the read of one thread's row.
 //     Conversation row = the existing fields plus: assignee_membership_id (string|null), last_message_at,
 //     last_message_direction ('inbound'|'outbound'), window_open (bool), window_expires_at, opted_out (bool),
 //     needs_reply (bool: last message inbound and status open), contact_display_name (OMITTED, not null, without
@@ -77,7 +79,11 @@ import {
 } from '../src/platform/inbound/index.ts';
 import { enqueueInboxProcessing, inboundProcessKind } from '../src/platform/inbound/process.ts';
 import { createLogger, MetricsRegistry } from '../src/platform/log/index.ts';
-import { createSimulatedChannel, type SimulatedChannel } from '../src/platform/messaging/index.ts';
+import {
+  applyTemplates,
+  createSimulatedChannel,
+  type SimulatedChannel,
+} from '../src/platform/messaging/index.ts';
 import { createSendPath, sendKind } from '../src/platform/messaging/send.ts';
 import { platformPermissions } from '../src/platform/policy/index.ts';
 import { WorkerPool, WorkRegistry } from '../src/platform/work/index.ts';
@@ -105,7 +111,7 @@ const HOUR = 3_600_000;
 const registry = new WorkRegistry();
 const bus = new EventBus(registry, clock);
 const permissions = registerConversationPermissions(registerContactPermissions(platformPermissions()));
-const PROBLEM_CODES_TODAY = 67; // M17-12/14 payment_refused; M17-16/17 operator_read_only; M10-02 added operator_access_not_open and operator_access_conflict; M10-04 second_factor_required; M10-05 invalid_client, key_overlap_active, invalid_jwk; M11-09 tenant_maintenance
+const PROBLEM_CODES_TODAY = 72; // M15-DEL1 (PADR-107) in_use, target_invalid, last_location, built_in, too_many_to_move; M17-12/14 payment_refused; M17-16/17 operator_read_only; M10-02 added operator_access_not_open and operator_access_conflict; M10-04 second_factor_required; M10-05 invalid_client, key_overlap_active, invalid_jwk; M11-09 tenant_maintenance
 
 const spec = yaml.load(readFileSync('api/openapi.yaml', 'utf8')) as {
   paths: Record<string, Record<string, unknown>>;
@@ -560,7 +566,7 @@ describe('list: filters, row fields, paging', () => {
     expect(await listIds(w.agent, '?unassigned=true')).toContain(x);
   });
 
-  it('a row carries ids, channel, identity state, assignee, last message, window, opt-out and needs-reply, and NEVER message text', async () => {
+  it('a row carries ids, channel, identity state, assignee, last message, window, opt-out and needs-reply, and the preview text for every caller who sees the row', async () => {
     const c = await get(w.agent, '/v1/conversations');
     const page = json(c, 200);
     validate('ConversationPage', page);
@@ -583,10 +589,69 @@ describe('list: filters, row fields, paging', () => {
     });
     expect(page.data.find((r: Json) => r.id === T5).needs_reply).toBe(false);
     expect(page.data.find((r: Json) => r.id === T3).identity_state).toBe('held_for_staff');
-    // no message text anywhere in the list, for the caller who may read bodies
-    for (const text of [texts.t1, texts.t2, 'Rosewood-answer']) expect(c.body).not.toContain(text);
+    // the preview: the newest message by arrival, text included, and nothing that looks like a message body field
+    expect(row.last_message_preview).toEqual({ kind: 'text', text: texts.t1 });
+    expect(page.data.find((r: Json) => r.id === T4).last_message_preview).toEqual({
+      kind: 'text',
+      text: 'Rosewood-answer',
+    });
     expect(c.body).not.toMatch(/"body"/);
     expect(page).not.toHaveProperty('total');
+    // the same for a caller WITHOUT the body permission (viewer) and one without even contacts.view (blind)
+    for (const who of [w.viewer, w.blind]) {
+      const seen = json(await get(who, '/v1/conversations'), 200);
+      expect(seen.data.find((r: Json) => r.id === T1).last_message_preview).toEqual({
+        kind: 'text',
+        text: texts.t1,
+      });
+    }
+  });
+
+  it('the read of ONE thread never carries the preview or the text, for the caller who may read bodies too; a caller who does not see the thread gets a 404 with nothing', async () => {
+    for (const who of [w.agent, w.viewer]) {
+      const one = await get(who, `/v1/conversations/${T1}`);
+      expect(one.status).toBe(200);
+      expect(JSON.parse(one.body)).not.toHaveProperty('last_message_preview');
+      expect(one.body).not.toContain(texts.t1);
+    }
+    const hidden = await get(w.elsewhere, `/v1/conversations/${T1}`);
+    expect(hidden.status).toBe(404);
+    expect(hidden.body).not.toContain(texts.t1);
+    // the list of a caller whose Locations exclude the chat carries no row and no text
+    const theirs = await get(w.elsewhere, '/v1/conversations');
+    expect(theirs.body).not.toContain(texts.t1);
+  });
+
+  it('switched off by the business (inbox.manage), no list row carries a preview or any message text; only that business', async () => {
+    const pw = await newWorld('Inbox preview off');
+    const keep = await newWorld('Inbox preview kept');
+    const manager = await staff(pw.tenantId, [...FULL, 'inbox.manage'], 'inboxmgr');
+    const th = await freshThread(pw, { text: 'Preview-switch-Walnut' });
+    const kept = await freshThread(keep, { text: 'Preview-kept-Walnut' });
+    // control: on by default, so the text is in the list before the switch
+    expect(json(await get(pw.agent, '/v1/conversations'), 200).data[0].last_message_preview.text).toBe(
+      'Preview-switch-Walnut',
+    );
+    // a caller without inbox.manage cannot switch it
+    expect(
+      (await call(pw.agent.cookie, 'PUT', '/v1/inbox/settings/message-preview', { message_preview: false }))
+        .status,
+    ).toBe(403);
+    expect(
+      (await call(manager.cookie, 'PUT', '/v1/inbox/settings/message-preview', { message_preview: false }))
+        .status,
+    ).toBe(200);
+    for (const who of [pw.agent, pw.viewer]) {
+      const off = await get(who, '/v1/conversations');
+      expect(JSON.parse(off.body).data.find((r: Json) => r.id === th.id)).not.toHaveProperty(
+        'last_message_preview',
+      );
+      expect(off.body).not.toContain('Preview-switch-Walnut');
+    }
+    const other = json(await get(keep.agent, '/v1/conversations'), 200);
+    expect(other.data.find((r: Json) => r.id === kept.id).last_message_preview.text).toBe(
+      'Preview-kept-Walnut',
+    );
   });
 
   it('the Contact display name is present with contacts.view and OMITTED (not null) without it; a held thread has none', async () => {
@@ -802,6 +867,7 @@ describe('reply, templates and the 24-hour window', () => {
       name: 'appointment_reminder',
       language: 'en',
       category: 'transactional',
+      meta_category: 'UTILITY', // M15-TPL-SEND: WhatsApp's own category, for the template card
     });
     expect(list.data.find((x: Json) => x.name === 'spring_checkup_offer').category).toBe('marketing');
   });
@@ -823,6 +889,89 @@ describe('reply, templates and the 24-hour window', () => {
     expect(
       w.sim.controls.messages.some((m) => JSON.stringify(m.request).includes('appointment_reminder')),
     ).toBe(true);
+  });
+
+  it('M15-TPL-SEND: a synced template with a NAMED variable: each empty one is refused, the filled send goes by name, the thread shows the filled text, the chat goes to the sender, and a failure shows its WhatsApp code', async () => {
+    // the template sync stores the body and its variable names (the owner's template of 2027-01-01, as Gallabox lists it)
+    const body =
+      'Hi {{variable_1}}, Following your previous visit, this is a reminder for your recommended dental review.';
+    const recall = {
+      providerTemplateId: 'tp_recall',
+      name: 'routine_recall_for_check_up',
+      language: 'en',
+      category: 'UTILITY',
+      status: 'APPROVED',
+      shape: { body, variables: ['variable_1'], header: 'none', sample: false, unsupported: null },
+    } as const;
+    const photo = {
+      ...recall,
+      providerTemplateId: 'tp_photo',
+      name: 'recall_with_photo',
+      shape: { ...recall.shape, header: 'image', unsupported: 'media_header' },
+    } as const;
+    w.sim.controls.setTemplate(recall);
+    w.sim.controls.setTemplate(photo);
+    const noTasks = {
+      clock,
+      affectedBookings: async () => [],
+      tasks: { deadlineTasks: async () => undefined },
+    } as unknown as Parameters<typeof applyTemplates>[0];
+    await t.db.withTenant(w.tenantId, (tx) => applyTemplates(noTasks, tx, w.connId, [recall, photo]));
+    const th = await freshThread(w, { text: 'Recall-old', at: new Date(clock.now().getTime() - 11 * HOUR) });
+    const listed = json(await get(w.agent, `/v1/conversations/${th.id}/templates`), 200);
+    validate('ConversationTemplateList', listed);
+    expect(listed.data.find((x: Json) => x.name === 'routine_recall_for_check_up')).toMatchObject({
+      meta_category: 'UTILITY',
+      body,
+      variables: ['variable_1'],
+      header: 'none',
+    });
+    expect(listed.data.find((x: Json) => x.name === 'recall_with_photo').unsupported).toBe('media_header');
+
+    const before = new Set((await attempts(w)).map((r) => r.id));
+    const tpl = { template_name: 'routine_recall_for_check_up', language: 'en' };
+    for (const values of [{}, { variable_1: '  ' }, { '1': 'Asha' }]) {
+      const err = problem(await reply(w.agent, th.id, { ...tpl, body_values: values }), 'bad_request');
+      expect(err.errors).toEqual([{ field: 'body_values.variable_1', code: 'required' }]);
+    }
+    const unsupported = problem(
+      await reply(w.agent, th.id, {
+        template_name: 'recall_with_photo',
+        language: 'en',
+        body_values: { variable_1: 'A' },
+      }),
+      'bad_request',
+    );
+    expect(unsupported.errors).toEqual([{ field: 'template_name', code: 'template_not_supported' }]);
+    expect((await attempts(w)).filter((r) => !before.has(r.id))).toEqual([]); // nothing refused was queued
+
+    const name = 'Synthetic-Asha-Recall';
+    needles.add(name);
+    json(await reply(w.agent, th.id, { ...tpl, body_values: { variable_1: ` ${name} `, extra: 'x' } }), 202);
+    const out = (await stubs(w, th.id)).filter((m) => m.direction === 'outbound');
+    expect(out.at(-1)?.body).toBe(body.replace('{{variable_1}}', name));
+    expect(json(await get(w.agent, `/v1/conversations/${th.id}`), 200).assignee_membership_id).toBe(
+      w.agent.membershipId,
+    );
+    const [queued] = (await attempts(w)).filter((r) => !before.has(r.id));
+    await drain(sendPool);
+    const wire = w.sim.controls.messages.find((m) => JSON.stringify(m.request).includes(name));
+    expect(wire, 'the filled template went out').toBeDefined();
+    expect((wire as Json).request.content.bodyValues).toEqual({ variable_1: name }); // by name, nothing else
+
+    // WhatsApp then fails it: the stored code reaches the thread (codes only), in the published shape
+    await q(
+      w,
+      sql`update inbound.message_attempt set status = 'failed', error_code = 'delivery_failed',
+            failure_codes = '{132000}' where id = ${queued?.id}`,
+    );
+    const page = json(await get(w.agent, `/v1/conversations/${th.id}/messages?order=newest`), 200);
+    validate('ConversationMessagePage', page);
+    expect(page.data[0]).toMatchObject({
+      delivery_status: 'failed',
+      delivery_error: 'delivery_failed',
+      delivery_failure_code: 132000,
+    });
   });
 
   it('marketing can never go through reply: a marketing template without consent is refused; a marketing template to an opted-out thread is refused; text never leaves the window; no deferrable attempt exists', async () => {
@@ -1365,6 +1514,9 @@ describe('no personal data in URLs, logs, audit, change feed or work items', () 
     json(await assign(w.agent, th.id, w.agent2.membershipId), 200);
     await get(w.agent, `/v1/conversations/${th.id}/messages?order=newest`);
     await get(w.agent, '/v1/conversations?mine=true');
+    // the unfiltered list now carries the preview text (PADR-109): the text goes to the response only, never to an audit row
+    const previewed = await get(w.agent, '/v1/conversations');
+    expect(previewed.body).toContain('Privacy-answer-Walnut'); // the newest message of the thread
     await drain(sendPool);
     needles.add('Privacy-answer-Walnut');
     // needles shorter than 6 characters match inside any encoded cursor by chance: they are not strong evidence

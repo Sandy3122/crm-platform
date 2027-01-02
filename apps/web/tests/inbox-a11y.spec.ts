@@ -37,7 +37,7 @@ test.describe('axe: no serious or critical violation', () => {
         await shot(page, `inbox-thread-${scheme}-${dir}`);
 
         await threadPane(page).locator('[data-action="send-template"]').click();
-        await expect(page.getByRole('dialog').getByRole('radio').first()).toBeVisible();
+        await expect(page.getByRole('dialog').getByRole('list', { name: 'Templates' }).getByRole('button').first()).toBeVisible();
         await expectNoSeriousViolations(page);
         await shot(page, `inbox-template-${scheme}-${dir}`);
         await page.keyboard.press('Escape');
@@ -225,7 +225,7 @@ test.describe('network', () => {
     await rowAt(page, 0).click();
     await expect(threadPane(page).locator('[data-state^="window-"]')).toBeVisible();
     await threadPane(page).locator('[data-action="send-template"]').click();
-    await expect(page.getByRole('dialog').getByRole('radio').first()).toBeVisible();
+    await expect(page.getByRole('dialog').getByRole('list', { name: 'Templates' }).getByRole('button').first()).toBeVisible();
     await page.keyboard.press('Escape');
     await threadPane(page).locator('[data-action="book-visit"]').click();
     await expect(page.getByRole('dialog')).toBeVisible();

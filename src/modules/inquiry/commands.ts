@@ -31,6 +31,8 @@ import {
 } from '../../platform/fields/index.ts';
 import { ProblemError } from '../../platform/http/problems.ts';
 import { isUuid, uuidv7 } from '../../platform/ids.ts';
+import { clearLeadLogLinks } from '../../platform/inbound/lead-outcome.ts';
+import { websiteWhatsappReady, whatsappTrackingReady } from '../../platform/inbound/websites.ts';
 import type { ParameterTemplate } from '../../platform/parameters/index.ts';
 import { type FieldCatalogue, Grants } from '../../platform/policy/index.ts';
 import type { Reporting } from '../../platform/reporting/index.ts';
@@ -38,6 +40,7 @@ import { heldAmong } from '../../platform/retention/index.ts';
 import { deleteSearchRows } from '../../platform/search/index.ts';
 import { lockCompanyShared } from '../company/index.ts';
 import { type ContactCtx, type ErasureHook, lockContactShared, type MergeMover } from '../contact/index.ts';
+import { adNameOrNull, adNamesReady } from './ad-names.ts';
 import {
   DENTAL_INACTIVITY_TEMPLATE,
   ensureInactivityParameter,
@@ -46,6 +49,7 @@ import {
 } from './inactivity.ts';
 import { mapWritable } from './map-writable.ts';
 import { INQUIRY_ENTITY, indexInquiry } from './search-index.ts';
+import { type LeadSiteMarks, siteMarkColumns } from './site-marks.ts';
 import {
   newResultSeed,
   type ParsedVisit,
@@ -506,6 +510,10 @@ export interface CreateInquiryInput {
   campaignId?: string;
   adsetId?: string;
   adId?: string;
+  /** M15-S111: the Meta campaign, ad set and ad names (lead intake only); kept from schema 111, left out below it */
+  campaignName?: string;
+  adsetName?: string;
+  adName?: string;
   formId?: string;
   organic?: boolean;
   waSourceType?: string;
@@ -531,6 +539,11 @@ export interface CreateInquiryInput {
   requestChannel?: RequestChannel;
   /** M16-02: the website visit that made the Lead; what breaks a limit is dropped and counted, never refused */
   visit?: VisitInput;
+  /**
+   * M15-S7 (PADR-105): a lead made from a chat: the website's own visitor id and the code the chat matched, and the New / Returning
+   * label. Written with the Lead only (the label may afterwards only be emptied); nothing on schema 107. Set by lead intake only.
+   */
+  siteMarks?: LeadSiteMarks;
 }
 
 async function assertLocation(c: InquiryCtx, locationId: string): Promise<void> {
@@ -668,10 +681,11 @@ export async function createInquiry(c: InquiryCtx, input: CreateInquiryInput): P
       first_touch_at: input.firstTouchAt ?? now,
       captured_at: now,
       request_channel: input.requestChannel ?? null,
+      ...(await adNameColumns(c.tx, input)),
     })
     .execute();
   const visit = parseVisit(input.visit, now);
-  await writeIdentifiers(c, id, input.identifiers ?? {}, visit);
+  await writeIdentifiers(c, id, input.identifiers ?? {}, visit, await siteMarkColumns(c.tx, input.siteMarks));
   await storeTouches(c.tx, id, visit, now);
   await storeOtherClickIds(c.tx, id, visit, now);
   await indexInquiry(c.tx, c.clock, id);
@@ -680,6 +694,20 @@ export async function createInquiry(c: InquiryCtx, input: CreateInquiryInput): P
   // only how many: never which name or value (they are typed by a visitor)
   if (visit.dropped > 0) input.visit?.onDropped?.(visit.dropped);
   return (await getInquiry(c.tx, id)) as InquiryRecord;
+}
+
+/** M15-S111: the Meta ad names of a new Lead, as checked values; none on schema 110 (the columns are not there) or when none came. */
+async function adNameColumns(
+  tx: TenantTx,
+  input: CreateInquiryInput,
+): Promise<{ campaign_name?: string | null; adset_name?: string | null; ad_name?: string | null }> {
+  const names = {
+    campaign_name: adNameOrNull(input.campaignName),
+    adset_name: adNameOrNull(input.adsetName),
+    ad_name: adNameOrNull(input.adName),
+  };
+  if (names.campaign_name === null && names.adset_name === null && names.ad_name === null) return {};
+  return (await adNamesReady(tx)) ? names : {};
 }
 
 /**
@@ -693,6 +721,8 @@ async function writeIdentifiers(
   id: string,
   ids: NonNullable<CreateInquiryInput['identifiers']>,
   visit: ParsedVisit,
+  /** M15-S7: the checked marks and label of a lead made from a chat (siteMarkColumns); empty otherwise */
+  marks: Awaited<ReturnType<typeof siteMarkColumns>> = {},
 ): Promise<void> {
   const anyClick = Object.values(visit.clickIds).some((v) => v !== null) || !!ids.ctwaClid;
   await c.tx.db
@@ -709,19 +739,26 @@ async function writeIdentifiers(
       // with a click id there is always a click time, so its deletion finds it by the index (migration 000083)
       clicked_at: anyClick ? (visit.clickedAt ?? c.clock.now()) : null,
       result_seed: newResultSeed(),
+      ...marks,
     })
     .execute();
 }
 
-/** Whether an Inquiry of this tenant came from this Meta lead (M12-05). An erasure deletes the id with its row. */
-export async function hasLeadOfMetaLead(tx: TenantTx, metaLeadId: string): Promise<boolean> {
+/** The Inquiry of this tenant that came from this Meta lead (M12-05), if any. An erasure deletes the id with its row. */
+export async function leadOfMetaLead(tx: TenantTx, metaLeadId: string): Promise<string | undefined> {
   const r = await tx.db
     .selectFrom('inquiry.first_touch_identifier')
     .select('inquiry_id')
     .where('meta_lead_id', '=', metaLeadId)
+    .orderBy('inquiry_id')
     .limit(1)
     .executeTakeFirst();
-  return r !== undefined;
+  return r?.inquiry_id;
+}
+
+/** Whether an Inquiry of this tenant came from this Meta lead (M12-05). */
+export async function hasLeadOfMetaLead(tx: TenantTx, metaLeadId: string): Promise<boolean> {
+  return (await leadOfMetaLead(tx, metaLeadId)) !== undefined;
 }
 
 export interface InquiryQuery {
@@ -1456,6 +1493,22 @@ export const inquiryMergeMover: MergeMover = (ctx, m) => mergeInquiries(ctx as I
  * URL values), the other platforms' click ids (M16-03a) and every custom value that is not "keep for counts". Source, campaign, ad, stage, outcome and dates stay
  * for the numbers.
  */
+/**
+ * M15-S7: the website visitor ids the leads of these Contacts came with (read before an erasure deletes the identifier rows, so
+ * the unused website visits of those ids can go too). Empty on schema 107. Never logged.
+ */
+export async function siteVisitorIdsOfLeads(tx: TenantTx, contactIds: readonly string[]): Promise<string[]> {
+  if (contactIds.length === 0 || !(await websiteWhatsappReady(tx))) return [];
+  const rows = await tx.db
+    .selectFrom('inquiry.first_touch_identifier as f')
+    .innerJoin('inquiry.inquiry as q', 'q.id', 'f.inquiry_id')
+    .select('f.site_visitor_id')
+    .where('q.contact_id', 'in', [...contactIds])
+    .where('f.site_visitor_id', 'is not', null)
+    .execute();
+  return rows.map((r) => r.site_visitor_id).filter((v): v is string => v !== null);
+}
+
 export const inquiryErasureHook: ErasureHook = async (ctx, e) => {
   const c = ctx as InquiryCtx;
   const none = {
@@ -1464,6 +1517,7 @@ export const inquiryErasureHook: ErasureHook = async (ctx, e) => {
     inquiry_touches: 0,
     inquiry_touch_values: 0,
     inquiry_other_click_ids: 0,
+    lead_log_links: 0,
   };
   if (e.erasedIds.length === 0) return { ...none, referrers_retired: 0 };
   // an erased person refers nobody any more: their Referrer row is retired (past credit stays as a count)
@@ -1499,12 +1553,23 @@ export const inquiryErasureHook: ErasureHook = async (ctx, e) => {
     .where('inquiry_id', 'in', ids)
     .returning('inquiry_id')
     .execute();
+  // M15-S7 (PADR-105): another lead's "same website visitor as lead ..." no longer names an erased lead (schema 108; the
+  // label itself stays, it says nothing about the erased person)
+  if (await whatsappTrackingReady(c.tx))
+    await c.tx.db
+      .updateTable('inquiry.first_touch_identifier')
+      .set({ same_visitor_lead_id: null })
+      .where('same_visitor_lead_id', 'in', ids)
+      .execute();
   // M16-03a: after the identifier rows, in the order the 90-day deletion takes them (so neither waits for the other in a circle)
   const others = await c.tx.db
     .deleteFrom('inquiry.touch_click_id')
     .where('inquiry_id', 'in', ids)
     .returning('inquiry_id')
     .execute();
+  // M15-L5a (PADR-106): the lead log no longer links these leads (same transaction; the log then shows no lead and nothing of
+  // the person)
+  const logLinks = await clearLeadLogLinks(c.tx, ids);
   const keep = new Set(
     (await listFieldDefinitions(c.tx, 'inquiry'))
       .filter((d) => d.erasureClass === 'keep_for_counts')
@@ -1538,6 +1603,7 @@ export const inquiryErasureHook: ErasureHook = async (ctx, e) => {
     inquiry_touches: touches.length,
     inquiry_touch_values: values.length,
     inquiry_other_click_ids: others.length,
+    lead_log_links: logLinks,
     referrers_retired: retired.length,
   };
 };

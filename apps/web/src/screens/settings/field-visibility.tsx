@@ -16,7 +16,7 @@ import { Icon } from '@/components/ui/icon';
 import { EmptyPlace } from '@/records/display';
 import { RecordList } from '@/records/record-states';
 import { type FieldVisibilityPermission, useRoles, useSetFieldVisibility } from '@/records/roles';
-import { num, t } from '@/records/t';
+import { t } from '@/records/t';
 import { SettingsPage } from './frame';
 
 const COLUMNS: { key: FieldVisibilityPermission; label: () => string }[] = [
@@ -162,7 +162,9 @@ export function Component() {
                     <span className="flex flex-wrap items-center gap-2">
                       <span className="font-medium">{r.name}</span>
                       <Badge variant="secondary" className="tabular-nums">
-                        {t('settings.roles.members', '{count} people', { count: num(r.member_count) })}
+                        {t('settings.roles.members', '{count, plural, one {# person} other {# people}}', {
+                          count: r.member_count,
+                        })}
                       </Badge>
                     </span>
                     {r.is_system ? (

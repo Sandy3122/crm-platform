@@ -12,6 +12,8 @@
 //   * Answers are whitelisted and small. No raw provider response, URL, token or error body is ever returned.
 //   * Statuses only move forward (`mergeStatus`); a duplicate or late event changes nothing.
 
+import type { TemplateShape } from './template-shape.ts';
+
 /** The providers the platform can have an adapter for. `meta_cloud` is the later second adapter (PADR-081 item 1). */
 export type ProviderKind = 'simulator' | 'gallabox' | 'meta_cloud';
 
@@ -39,7 +41,27 @@ export type OutboundContent =
        * the buttons still appear, and a tap on one then does nothing but land on the staff thread.
        */
       readonly buttonPayloads?: readonly string[];
+    }
+  | {
+      /**
+       * M15-IX group B (PADR-111): a photo, video, audio or file a staff member sends, inside the 24-hour window only (the send
+       * path's rule, as for text). `fileKey` is the one files helper's key of the stored file (ids only); the send path turns it
+       * into `link`, a short-lived link of ours (media-link.ts), right before the call, so the stored content never holds one.
+       * The adapter sends `link`, never the key. `caption`: the staff member's words under a photo, video or file (none for
+       * audio); never logged.
+       */
+      readonly kind: 'media';
+      readonly media: OutboundMediaKind;
+      readonly fileKey: string;
+      readonly mimeType: string;
+      readonly caption?: string;
+      /** set by the send path only, for the one call; absent in the stored content */
+      readonly link?: string;
     };
+
+/** What a staff file is sent as (Gallabox's and Meta's session-message types). */
+export type OutboundMediaKind = 'image' | 'video' | 'audio' | 'document';
+export const OUTBOUND_MEDIA_KINDS: readonly OutboundMediaKind[] = ['image', 'video', 'audio', 'document'];
 
 export interface SendRequest {
   /** Our own id for this attempt (a uuid), recorded as `pending` before the call. Never sent to the provider as a key. */
@@ -96,6 +118,8 @@ export interface ProviderTemplate {
   readonly language: string;
   readonly category: TemplateCategory;
   readonly status: TemplateStatus;
+  /** M15-TPL-SEND: the body, its named variables and the header, when the provider lists them (kept in the registry) */
+  readonly shape?: TemplateShape;
 }
 
 /** Our consent record is the only source; the provider's flags are a mirror we write and never read (PADR-081 item 4). */
@@ -132,7 +156,17 @@ export interface ChannelHealth {
   readonly accountStatus: string | undefined;
   /** The provider's daily limit when it states one. */
   readonly broadcastLimit: number | undefined;
+  /**
+   * M15-S5: why the check is not ok, when the adapter can tell: the keys were refused (`auth_failed`), the account or
+   * the channel was not found or does not match the keys (`not_found`), or the provider could not be reached
+   * (`unavailable`: a timeout, a dropped connection, a 5xx, a rate limit or an unreadable list), or the keys work but no
+   * template names this channel (`no_templates`: not healthy, but a connect may go on WITHOUT claiming the channel, and
+   * claims it when a template naming it is seen with the connection's own keys). Absent when ok, or when the adapter cannot say.
+   */
+  readonly problem?: ChannelHealthProblem;
 }
+
+export type ChannelHealthProblem = 'auth_failed' | 'not_found' | 'unavailable' | 'no_templates';
 
 /** What a provider says about its rate limit on any answer (Gallabox: X-RateLimit-* headers). Adapters take an observer for it at construction, so every answer reaches the limiter (PADR-022), not only a 429. */
 export interface RateLimitSnapshot {
@@ -194,3 +228,8 @@ export interface MessagingChannel {
   /** A cheap authenticated call plus the quality and tier read for the health screen. */
   health(): Promise<ChannelHealth>;
 }
+
+/** M15-S8: which Gallabox servers an account is on. `ae` (UAE) sends `x-region: AE`; `default` sends no region header. */
+export type GallaboxRegion = 'default' | 'ae';
+export const GALLABOX_REGIONS: readonly GallaboxRegion[] = ['default', 'ae'];
+export const isGallaboxRegion = (v: unknown): v is GallaboxRegion => v === 'default' || v === 'ae';

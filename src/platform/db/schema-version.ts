@@ -113,7 +113,32 @@
 // and the plan editor writes platform.plan as crm_provisioner, which has no write grant on 104 (42501 on 104).
 // M17-22: both move to 106. The notice routes, the CRM banner read and the notice mail kind read and write
 // platform.ops_notice, ops_notice_dismissal and ops_notice_mail, which schema 105 does not have (42P01 on 105).
-export const SUPPORTED_SCHEMA = { min: 106, latest: 106 } as const;
+// M15-S2: latest moves to 107, min stays 106. The Unite host resolver, the settings answer and the unite-hosts route read and
+// write platform.platform_setting.value_text (42703 on 106); the reads fall back on 106, so the build still runs there.
+// M15-S7: latest moves to 108, min to 107. The website routes and the public settings answer read inbound.website's WhatsApp
+// columns (42703 on 107) through readWebsiteWhatsapp, which falls back to `marked` there; the new table and identifier columns
+// are used only for a website in `auto` or `site_id` mode, which a 107 database cannot hold. min is 107: the schema live on
+// the starter, and the oldest this build is released against.
+// M15-L (PADR-106): latest moves to 109, min to 108. The lead log reads and writes inbound.inbox's inquiry_id, contact_new and
+// placement and inbound.intake_count (42703 / 42P01 on 108) only after leadLogReady; on 108 it writes as before. min is 108: the
+// schema live on the starter.
+// M15-DEL1 (PADR-107): latest moves to 110, min stays 108. The delete routes write the new label columns and NULL a run's
+// workflow id (42703 / 23502 on 109) only after deletionReady; below 110 they answer 503 schema_out_of_range. Nothing else
+// reads them.
+// M15-S111: latest moves to 111, min stays 108. The message kind, file name and saved media of a WhatsApp message and the Meta ad
+// names of a lead are written and read only after the schema 111 gates (mediaReady, adNamesReady); on 110 nothing names them.
+// M15-TPL-E: latest moves to 113, min stays 108. 000112 loosened the template category guard but did not raise the version;
+// 000113 only raises it. Nothing in the build is gated on 112 or 113.
+// M15-IX group A: latest moves to 114, min stays 108. The teams, pins, chat tags, automatic sharing and the team of a chat are read
+// and written only after inboxReady (schema 114); below it the new routes answer 503 schema_out_of_range, the list's new filters
+// find nothing, and nothing is queued for automatic sharing.
+// M15-IX group B: latest moves to 115, min stays 108. Notes and their mentions, quick replies, staff uploads and the media links
+// are read and written only after notesReady (schema 115); below it the new routes answer 503 schema_out_of_range, the Mentions
+// folder finds nothing, and a reply with a file is refused.
+// M15-IX group C: latest moves to 116, min stays 108. The AI keys, the model per job, the business's AI settings, the AI log and
+// the "Sent by AI" marker are read and written only after aiReady (schema 116); below it the AI routes answer 503
+// schema_out_of_range and no auto-reply is queued.
+export const SUPPORTED_SCHEMA = { min: 108, latest: 116 } as const;
 
 export function schemaInRange(version: number | null): boolean {
   return version !== null && version >= SUPPORTED_SCHEMA.min;

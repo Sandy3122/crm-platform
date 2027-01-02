@@ -65,6 +65,7 @@ import type { MessageAttemptStatus, MessageAttemptTable } from '../db/schema.ts'
 import { ProblemError } from '../http/problems.ts';
 import { isUuid, uuidv7 } from '../ids.ts';
 import {
+  activeChannelClaim,
   canSendTemplate,
   getConversation,
   getTemplate,
@@ -93,11 +94,20 @@ import {
   type MessageStatus,
   type MessagingChannel,
   mergeStatus,
+  OUTBOUND_MEDIA_KINDS,
   type OutboundContent,
   type SendReceipt,
 } from './types.ts';
 
 export const SEND_KIND = 'messaging.send';
+/**
+ * M15-IX group B (migration review M-1, the rolling deploy): a staff file (content kind `media`) is its own kind, so a worker of
+ * an older release, which knows only `messaging.send` and would take a file for a template, never claims it. The same handler,
+ * the same declarations, the same one send path, gates and holds; only the name differs.
+ */
+export const SEND_MEDIA_KIND = 'messaging.send_media';
+/** The send kinds: every queued send is one of them. */
+export const SEND_KINDS: readonly string[] = [SEND_KIND, SEND_MEDIA_KIND];
 export const SEND_SWEEP_KIND = 'messaging.send_sweep';
 
 /** reply: an answer inside the window; transactional: a booked-visit message, never deferred; deferrable: marketing. */
@@ -265,6 +275,13 @@ export interface SendDeps {
   staffTask(tx: TenantTx, a: StaffTaskRequest): Promise<void>;
   alert(a: SendAlert): void;
   /**
+   * M15-S5: whether ANOTHER tenant holds the active claim of this Gallabox channel (read through the router, in its own
+   * transaction, never inside the item's). Asked only for a connection whose own tenant does not hold the claim (one that
+   * waits for its template proof); `true` and the send FAILS `no_connection` before the call, as for a removed
+   * connection. Absent: not asked (a narrower caller).
+   */
+  channelHeldElsewhere?(tenantId: string, channelId: string): Promise<boolean>;
+  /**
    * A send a workflow step handed off (its `idempotencyKey` is the step's execution key) may run much later than the step
    * checked its guards (a held pool, a retry delay). Asked in the send item's first transaction, right before the call:
    * false means the visit was cancelled or rebooked (or is held as missing) meanwhile, and the send is DROPPED
@@ -284,6 +301,12 @@ export interface SendDeps {
    * key for this process (development and tests only; `registerSendPath` refuses it in production).
    */
   recipientKey?: string;
+  /**
+   * M15-IX group B (PADR-111): makes the short-lived link a provider fetches a staff file through (media-link.ts), in the send
+   * item's first transaction, right before the attempt is marked pending, so the link exists when the call is made. Absent (no
+   * public address): a file send FAILS `media_link_unavailable` before the call.
+   */
+  mediaLinks?: { mint(tx: TenantTx, a: { fileKey: string; mime: string }): Promise<string> };
 }
 
 export interface SendPath {
@@ -479,7 +502,8 @@ async function check(
     templateMarketing = t.effectiveCategory === 'marketing';
   }
   const conversation = await getConversation(tx, a.connectionId, a.senderKey);
-  if (a.content.kind === 'text') {
+  // free text and a staff file (M15-IX group B, PADR-111 point 4) only inside the 24-hour window; outside it only a template
+  if (a.content.kind === 'text' || a.content.kind === 'media') {
     if (!conversation || !isWindowOpen(conversation.windowExpiresAt, deps.clock))
       return { ok: false, code: 'outside_window' };
   }
@@ -522,6 +546,22 @@ async function check(
   };
 }
 
+/**
+ * M15-S5: the Gallabox channel id of a connection whose tenant does NOT hold that channel's claim (the connection waits for
+ * its template proof), else undefined. The tenant's own claims only (RLS), through the one claim helper.
+ */
+async function unclaimedChannelOf(tx: TenantTx, connectionId: string): Promise<string | undefined> {
+  const c = await tx.db
+    .selectFrom('inbound.whatsapp_connection')
+    .select(['provider', 'provider_channel_id'])
+    .where('id', '=', connectionId)
+    .executeTakeFirst();
+  if (c?.provider !== 'gallabox' || !c.provider_channel_id) return undefined;
+  return (await activeChannelClaim(tx, c.provider_channel_id)) === undefined
+    ? c.provider_channel_id
+    : undefined;
+}
+
 /** The connection exists in this tenant (RLS) and is not removed. */
 async function connectionUsable(
   tx: TenantTx,
@@ -537,13 +577,29 @@ async function connectionUsable(
   return c.status;
 }
 
-const validContent = (c: OutboundContent): boolean =>
-  c.kind === 'text'
-    ? typeof c.body === 'string' && c.body.trim().length > 0
-    : typeof c.templateName === 'string' &&
-      c.templateName.length > 0 &&
-      typeof c.language === 'string' &&
-      c.language.length > 0;
+const MEDIA_FILE_KEY = /^conversation-media\/[0-9a-f-]{36}$/;
+const MEDIA_TYPE = /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/;
+const validContent = (c: OutboundContent): boolean => {
+  if (c.kind === 'text') return typeof c.body === 'string' && c.body.trim().length > 0;
+  // M15-IX group B: a staff file, by the files helper's key; the link is made at run time, never stored (PADR-111)
+  if (c.kind === 'media')
+    return (
+      OUTBOUND_MEDIA_KINDS.includes(c.media) &&
+      typeof c.fileKey === 'string' &&
+      MEDIA_FILE_KEY.test(c.fileKey) &&
+      typeof c.mimeType === 'string' &&
+      MEDIA_TYPE.test(c.mimeType) &&
+      c.link === undefined &&
+      (c.caption === undefined || (typeof c.caption === 'string' && c.caption.length <= 1024)) &&
+      !(c.media === 'audio' && c.caption !== undefined)
+    );
+  return (
+    typeof c.templateName === 'string' &&
+    c.templateName.length > 0 &&
+    typeof c.language === 'string' &&
+    c.language.length > 0
+  );
+};
 
 const hasKind = (registry: WorkRegistry, name: string): boolean =>
   registry.all().some((k) => k.name === name);
@@ -934,7 +990,7 @@ export function createSendPath(deps: SendDeps): SendPath {
         expiresAt: dropAfter,
       });
       const itemId = await enqueue(tx, deps.registry, deps.clock, {
-        kind: SEND_KIND,
+        kind: req.content.kind === 'media' ? SEND_MEDIA_KIND : SEND_KIND,
         correlationId: req.correlationId ?? attemptId,
         refType: 'message_attempt',
         refId: attemptId,
@@ -1224,8 +1280,14 @@ export function sendKind(deps: SendDeps): WorkKind {
   };
 }
 
+/** The send of a staff file (SEND_MEDIA_KIND): the send kind under its own name (the same handler and declarations). */
+export function sendMediaKind(deps: SendDeps): WorkKind {
+  return { ...sendKind(deps), name: SEND_MEDIA_KIND };
+}
+
 type Prepared =
-  | { go: false; outcome: Outcome; alert?: SendAlert }
+  /** `recheck`: the connection does not hold its channel's claim; ask the router, then prepare again (M15-S5) */
+  | { go: false; outcome: Outcome; alert?: SendAlert; recheck?: string }
   | {
       go: true;
       attemptId: string;
@@ -1254,197 +1316,220 @@ async function runSend(deps: SendDeps, counter: Counter, ctx: WorkContext): Prom
   });
 
   // ---- step 1: one committed transaction before the call ----
-  const prepared = await ctx.inTenant(async (tx): Promise<Prepared> => {
-    // M12-28: a freeze or a maintenance waits for this transaction, or it came first and is seen below
-    await lifecycleLock(tx, ctx.item.tenantId, 'shared');
-    if (!(await ctx.stillClaimedIn(tx))) return { go: false, outcome: { status: 'done' } }; // the pool records "fenced"
-    const a = await tx.db
-      .selectFrom('inbound.message_attempt')
-      .select([
-        'id',
-        'status',
-        'category',
-        'connection_id',
-        'location_id',
-        'booking_id',
-        'workflow_id',
-        'idempotency_key',
-        'created_at',
-        'error_code',
-      ])
-      .where('id', '=', attemptId)
-      .forUpdate()
-      .executeTakeFirst();
-    // "expected record not found" is an error (PADR-019)
-    if (!a) return { go: false, outcome: { status: 'dead', errorCode: 'attempt_not_found' } };
-    const ids = idsOf(a);
-    // a final failure before the call: failed, outbox row gone, staff task (transactional), one alert after commit
-    const fail = async (errorCode: string): Promise<Prepared> => {
-      const alert = await failAttempt(deps, tx, a, errorCode, ['queued'], correlationId);
-      counter.inc({ category: a.category, outcome: errorCode });
-      log.info('messaging.send_dropped', {
-        ref_type: 'message_attempt',
-        ref_id: attemptId,
-        reason_code: errorCode,
-      });
-      return { go: false, outcome: { status: 'dropped', reason: errorCode }, ...(alert ? { alert } : {}) };
-    };
-    switch (a.status) {
-      case 'pending':
-        // claimed again while the call may have gone: never call again (design decision 8)
+  // `heldElsewhere`: undefined on the first pass; the router's answer on the second (only for an unclaimed channel)
+  const prepare = (heldElsewhere: boolean | undefined) =>
+    ctx.inTenant(async (tx): Promise<Prepared> => {
+      // M12-28: a freeze or a maintenance waits for this transaction, or it came first and is seen below
+      await lifecycleLock(tx, ctx.item.tenantId, 'shared');
+      if (!(await ctx.stillClaimedIn(tx))) return { go: false, outcome: { status: 'done' } }; // the pool records "fenced"
+      const a = await tx.db
+        .selectFrom('inbound.message_attempt')
+        .select([
+          'id',
+          'status',
+          'category',
+          'connection_id',
+          'location_id',
+          'booking_id',
+          'workflow_id',
+          'idempotency_key',
+          'created_at',
+          'error_code',
+        ])
+        .where('id', '=', attemptId)
+        .forUpdate()
+        .executeTakeFirst();
+      // "expected record not found" is an error (PADR-019)
+      if (!a) return { go: false, outcome: { status: 'dead', errorCode: 'attempt_not_found' } };
+      const ids = idsOf(a);
+      // a final failure before the call: failed, outbox row gone, staff task (transactional), one alert after commit
+      const fail = async (errorCode: string): Promise<Prepared> => {
+        const alert = await failAttempt(deps, tx, a, errorCode, ['queued'], correlationId);
+        counter.inc({ category: a.category, outcome: errorCode });
+        log.info('messaging.send_dropped', {
+          ref_type: 'message_attempt',
+          ref_id: attemptId,
+          reason_code: errorCode,
+        });
+        return { go: false, outcome: { status: 'dropped', reason: errorCode }, ...(alert ? { alert } : {}) };
+      };
+      switch (a.status) {
+        case 'pending':
+          // claimed again while the call may have gone: never call again (design decision 8)
+          await tx.db
+            .updateTable('inbound.message_attempt')
+            .set({
+              status: 'outcome_unknown',
+              error_code: a.error_code === RECIPIENT_ERASED ? RECIPIENT_ERASED : 'reclaimed_while_pending',
+              updated_at: deps.clock.now(),
+            })
+            .where('id', '=', attemptId)
+            .execute();
+          await deps.outbox.discard?.(tx, attemptId);
+          if (a.error_code !== RECIPIENT_ERASED) await unknownOutcomeTask(deps, tx, a);
+          counter.inc({ category: a.category, outcome: 'outcome_unknown' });
+          return {
+            go: false,
+            outcome: { status: 'outcome_unknown', errorCode: 'send_outcome_unknown' },
+            alert: unknownAlert(ids),
+          };
+        case 'outcome_unknown':
+          return { go: false, outcome: { status: 'outcome_unknown', errorCode: 'send_outcome_unknown' } };
+        case 'failed':
+          return { go: false, outcome: { status: 'dropped', reason: 'attempt_failed' } };
+        case 'queued':
+          break;
+        default: // accepted or a delivery status: the call already succeeded
+          await ctx.completeIn(tx);
+          return { go: false, outcome: { status: 'done' } };
+      }
+      // M12-28: taken just before the clinic was frozen or put in maintenance: it goes back untouched and waits with the rest
+      if (await heldNow(tx, ctx.item.id))
+        return { go: false, outcome: { status: 'reschedule', notBefore: deps.clock.now() } };
+      // M12-19: a partner's sandbox reaches no provider, and trying again cannot change that: DROPPED like the two below, with no
+      // staff Task and no alert. A kind that cannot be read throws, so a clinic's message is tried again and never lost here.
+      if ((await tenantKindIn(tx)) !== 'standard') {
         await tx.db
           .updateTable('inbound.message_attempt')
-          .set({
-            status: 'outcome_unknown',
-            error_code: a.error_code === RECIPIENT_ERASED ? RECIPIENT_ERASED : 'reclaimed_while_pending',
-            updated_at: deps.clock.now(),
-          })
+          .set({ status: 'failed', error_code: SANDBOX_TENANT, updated_at: deps.clock.now() })
           .where('id', '=', attemptId)
+          .where('status', '=', 'queued')
           .execute();
         await deps.outbox.discard?.(tx, attemptId);
-        if (a.error_code !== RECIPIENT_ERASED) await unknownOutcomeTask(deps, tx, a);
-        counter.inc({ category: a.category, outcome: 'outcome_unknown' });
+        counter.inc({ category: a.category, outcome: SANDBOX_TENANT });
+        log.info('messaging.send_dropped', {
+          ref_type: 'message_attempt',
+          ref_id: attemptId,
+          reason_code: SANDBOX_TENANT,
+        });
+        return { go: false, outcome: { status: 'dropped', reason: SANDBOX_TENANT } };
+      }
+      // A workflow step's send may run long after the step checked its guards: ask whether the step still holds (a visit
+      // cancelled, rebooked or moved meanwhile). If not, the send is DROPPED: nothing failed, so no staff Task and no alert.
+      const verdict =
+        deps.stepStillValid !== undefined && a.idempotency_key !== null
+          ? await deps.stepStillValid(tx, {
+              idempotencyKey: a.idempotency_key,
+              ...(a.booking_id !== null ? { bookingId: a.booking_id } : {}),
+            })
+          : true;
+      if (verdict === 'visit_moved') return fail('visit_moved');
+      if (verdict === 'held')
         return {
           go: false,
-          outcome: { status: 'outcome_unknown', errorCode: 'send_outcome_unknown' },
-          alert: unknownAlert(ids),
+          outcome: { status: 'reschedule', notBefore: new Date(deps.clock.now().getTime() + 15 * 60_000) },
         };
-      case 'outcome_unknown':
-        return { go: false, outcome: { status: 'outcome_unknown', errorCode: 'send_outcome_unknown' } };
-      case 'failed':
-        return { go: false, outcome: { status: 'dropped', reason: 'attempt_failed' } };
-      case 'queued':
-        break;
-      default: // accepted or a delivery status: the call already succeeded
-        await ctx.completeIn(tx);
-        return { go: false, outcome: { status: 'done' } };
-    }
-    // M12-28: taken just before the clinic was frozen or put in maintenance: it goes back untouched and waits with the rest
-    if (await heldNow(tx, ctx.item.id))
-      return { go: false, outcome: { status: 'reschedule', notBefore: deps.clock.now() } };
-    // M12-19: a partner's sandbox reaches no provider, and trying again cannot change that: DROPPED like the two below, with no
-    // staff Task and no alert. A kind that cannot be read throws, so a clinic's message is tried again and never lost here.
-    if ((await tenantKindIn(tx)) !== 'standard') {
+      if (verdict === false) {
+        await tx.db
+          .updateTable('inbound.message_attempt')
+          .set({ status: 'failed', error_code: 'step_no_longer_valid', updated_at: deps.clock.now() })
+          .where('id', '=', attemptId)
+          .where('status', '=', 'queued')
+          .execute();
+        await deps.outbox.discard?.(tx, attemptId);
+        counter.inc({ category: a.category, outcome: 'step_no_longer_valid' });
+        log.info('messaging.send_dropped', {
+          ref_type: 'message_attempt',
+          ref_id: attemptId,
+          reason_code: 'step_no_longer_valid',
+        });
+        return { go: false, outcome: { status: 'dropped', reason: 'step_no_longer_valid' } };
+      }
+      // A send asked for before its appointment began but running only after it (held by a suspension, then let go on
+      // reactivation) is about a visit that has started: DROPPED, no staff Task and no alert (PADR-098, M11-07). Recorded
+      // exactly like the other drops before the call (`step_no_longer_valid`, the sweep's `expired`): the attempt ends
+      // `failed` with its code, the only end state an unsent attempt has. A send asked for after the start (a review
+      // request, a follow-up) is not touched.
+      if (
+        a.booking_id !== null &&
+        (await appointmentPassed(tx, a.booking_id, new Date(a.created_at), deps.clock.now()))
+      ) {
+        await tx.db
+          .updateTable('inbound.message_attempt')
+          .set({ status: 'failed', error_code: 'appointment_passed', updated_at: deps.clock.now() })
+          .where('id', '=', attemptId)
+          .where('status', '=', 'queued')
+          .execute();
+        await deps.outbox.discard?.(tx, attemptId);
+        counter.inc({ category: a.category, outcome: 'appointment_passed' });
+        log.info('messaging.send_dropped', {
+          ref_type: 'message_attempt',
+          ref_id: attemptId,
+          reason_code: 'appointment_passed',
+        });
+        return { go: false, outcome: { status: 'dropped', reason: 'appointment_passed' } };
+      }
+      // the connection must still be this tenant's (RLS) and not removed; a paused one waits
+      const usable = await connectionUsable(tx, a.connection_id);
+      if (usable === undefined) return fail('no_connection');
+      if (usable === 'disabled')
+        return {
+          go: false,
+          outcome: { status: 'reschedule', notBefore: new Date(deps.clock.now().getTime() + 15 * 60_000) },
+        };
+      const payload = await deps.outbox.load(tx, attemptId);
+      // without the key the consent and the opt-out cannot be re-checked: fail closed
+      if (payload.senderKey === undefined) return fail('payload_incomplete');
+      // recipient, consent, opt-out, window and template again, at run time
+      const checked = await check(deps, tx, {
+        category: a.category,
+        connectionId: a.connection_id,
+        senderKey: payload.senderKey,
+        to: payload.to,
+        contactPointId: payload.contactPointId,
+        contactId: payload.contactId,
+        content: payload.content,
+        // M16-08f: the row tells which rule holds (`automatedRule` refuses an automated send that names a booking without
+        // saying it is about it): automated and without a booking, a STOP stops it right before the call too
+        stopForAll: a.workflow_id !== null && a.booking_id === null,
+      });
+      if (!checked.ok) return fail(checked.code);
+      // PADR-098 point 2, the run-time half: while the tenant is suspended a marketing send never goes, whatever the
+      // item was told at enqueue (a template re-categorised since); it waits and its own deadline still drops it
+      // M16-08f (05f §47 addition D): so does an automated send without a booking (an answer to a lead included)
+      const strictRule = a.workflow_id !== null && a.booking_id === null;
+      if ((checked.effectiveMarketing || strictRule) && (await tenantStandingIn(tx)).suspended)
+        return {
+          go: false,
+          outcome: { status: 'reschedule', notBefore: new Date(deps.clock.now().getTime() + HOUR) },
+        };
+      // M15-S5: a connection that does not hold its channel's claim never sends while another business holds it; asked
+      // before the attempt is marked pending, so a failed router read leaves it queued (retried), never unknown
+      if (deps.channelHeldElsewhere) {
+        const unclaimed = await unclaimedChannelOf(tx, a.connection_id);
+        if (unclaimed !== undefined) {
+          if (heldElsewhere === undefined)
+            return { go: false, outcome: { status: 'done' }, recheck: unclaimed };
+          if (heldElsewhere) return fail('no_connection');
+        }
+      }
+      const channel = await deps.channelFor(a.connection_id, tx);
+      // M15-IX group B (PADR-111): a staff file goes as a short-lived link of ours, made now (this transaction commits before the
+      // call). The link lives in memory for the one call only: never stored in the outbox, the attempt, a log or an error.
+      let content = payload.content;
+      if (content.kind === 'media') {
+        if (!deps.mediaLinks) return fail('media_link_unavailable');
+        const link = await deps.mediaLinks.mint(tx, { fileKey: content.fileKey, mime: content.mimeType });
+        content = { ...content, link };
+      }
       await tx.db
         .updateTable('inbound.message_attempt')
-        .set({ status: 'failed', error_code: SANDBOX_TENANT, updated_at: deps.clock.now() })
+        .set({ status: 'pending', attempt_no: ctx.item.attempt, updated_at: deps.clock.now() })
         .where('id', '=', attemptId)
-        .where('status', '=', 'queued')
         .execute();
-      await deps.outbox.discard?.(tx, attemptId);
-      counter.inc({ category: a.category, outcome: SANDBOX_TENANT });
-      log.info('messaging.send_dropped', {
-        ref_type: 'message_attempt',
-        ref_id: attemptId,
-        reason_code: SANDBOX_TENANT,
-      });
-      return { go: false, outcome: { status: 'dropped', reason: SANDBOX_TENANT } };
-    }
-    // A workflow step's send may run long after the step checked its guards: ask whether the step still holds (a visit
-    // cancelled, rebooked or moved meanwhile). If not, the send is DROPPED: nothing failed, so no staff Task and no alert.
-    const verdict =
-      deps.stepStillValid !== undefined && a.idempotency_key !== null
-        ? await deps.stepStillValid(tx, {
-            idempotencyKey: a.idempotency_key,
-            ...(a.booking_id !== null ? { bookingId: a.booking_id } : {}),
-          })
-        : true;
-    if (verdict === 'visit_moved') return fail('visit_moved');
-    if (verdict === 'held')
       return {
-        go: false,
-        outcome: { status: 'reschedule', notBefore: new Date(deps.clock.now().getTime() + 15 * 60_000) },
+        go: true,
+        attemptId,
+        ...ids,
+        category: a.category,
+        channel,
+        to: payload.to,
+        content,
       };
-    if (verdict === false) {
-      await tx.db
-        .updateTable('inbound.message_attempt')
-        .set({ status: 'failed', error_code: 'step_no_longer_valid', updated_at: deps.clock.now() })
-        .where('id', '=', attemptId)
-        .where('status', '=', 'queued')
-        .execute();
-      await deps.outbox.discard?.(tx, attemptId);
-      counter.inc({ category: a.category, outcome: 'step_no_longer_valid' });
-      log.info('messaging.send_dropped', {
-        ref_type: 'message_attempt',
-        ref_id: attemptId,
-        reason_code: 'step_no_longer_valid',
-      });
-      return { go: false, outcome: { status: 'dropped', reason: 'step_no_longer_valid' } };
-    }
-    // A send asked for before its appointment began but running only after it (held by a suspension, then let go on
-    // reactivation) is about a visit that has started: DROPPED, no staff Task and no alert (PADR-098, M11-07). Recorded
-    // exactly like the other drops before the call (`step_no_longer_valid`, the sweep's `expired`): the attempt ends
-    // `failed` with its code, the only end state an unsent attempt has. A send asked for after the start (a review
-    // request, a follow-up) is not touched.
-    if (
-      a.booking_id !== null &&
-      (await appointmentPassed(tx, a.booking_id, new Date(a.created_at), deps.clock.now()))
-    ) {
-      await tx.db
-        .updateTable('inbound.message_attempt')
-        .set({ status: 'failed', error_code: 'appointment_passed', updated_at: deps.clock.now() })
-        .where('id', '=', attemptId)
-        .where('status', '=', 'queued')
-        .execute();
-      await deps.outbox.discard?.(tx, attemptId);
-      counter.inc({ category: a.category, outcome: 'appointment_passed' });
-      log.info('messaging.send_dropped', {
-        ref_type: 'message_attempt',
-        ref_id: attemptId,
-        reason_code: 'appointment_passed',
-      });
-      return { go: false, outcome: { status: 'dropped', reason: 'appointment_passed' } };
-    }
-    // the connection must still be this tenant's (RLS) and not removed; a paused one waits
-    const usable = await connectionUsable(tx, a.connection_id);
-    if (usable === undefined) return fail('no_connection');
-    if (usable === 'disabled')
-      return {
-        go: false,
-        outcome: { status: 'reschedule', notBefore: new Date(deps.clock.now().getTime() + 15 * 60_000) },
-      };
-    const payload = await deps.outbox.load(tx, attemptId);
-    // without the key the consent and the opt-out cannot be re-checked: fail closed
-    if (payload.senderKey === undefined) return fail('payload_incomplete');
-    // recipient, consent, opt-out, window and template again, at run time
-    const checked = await check(deps, tx, {
-      category: a.category,
-      connectionId: a.connection_id,
-      senderKey: payload.senderKey,
-      to: payload.to,
-      contactPointId: payload.contactPointId,
-      contactId: payload.contactId,
-      content: payload.content,
-      // M16-08f: the row tells which rule holds (`automatedRule` refuses an automated send that names a booking without
-      // saying it is about it): automated and without a booking, a STOP stops it right before the call too
-      stopForAll: a.workflow_id !== null && a.booking_id === null,
     });
-    if (!checked.ok) return fail(checked.code);
-    // PADR-098 point 2, the run-time half: while the tenant is suspended a marketing send never goes, whatever the
-    // item was told at enqueue (a template re-categorised since); it waits and its own deadline still drops it
-    // M16-08f (05f §47 addition D): so does an automated send without a booking (an answer to a lead included)
-    const strictRule = a.workflow_id !== null && a.booking_id === null;
-    if ((checked.effectiveMarketing || strictRule) && (await tenantStandingIn(tx)).suspended)
-      return {
-        go: false,
-        outcome: { status: 'reschedule', notBefore: new Date(deps.clock.now().getTime() + HOUR) },
-      };
-    const channel = await deps.channelFor(a.connection_id, tx);
-    await tx.db
-      .updateTable('inbound.message_attempt')
-      .set({ status: 'pending', attempt_no: ctx.item.attempt, updated_at: deps.clock.now() })
-      .where('id', '=', attemptId)
-      .execute();
-    return {
-      go: true,
-      attemptId,
-      ...ids,
-      category: a.category,
-      channel,
-      to: payload.to,
-      content: payload.content,
-    };
-  });
+  let prepared = await prepare(undefined);
+  if (!prepared.go && prepared.recheck !== undefined && deps.channelHeldElsewhere)
+    prepared = await prepare(await deps.channelHeldElsewhere(ctx.item.tenantId, prepared.recheck));
   if (!prepared.go) {
     // told only after the record is stored; an attempt already unknown or failed is not alerted again
     if (prepared.alert) deps.alert(prepared.alert);

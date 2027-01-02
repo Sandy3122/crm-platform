@@ -7,17 +7,19 @@
 //  Page      route /inbox; main has a level-1 heading "Inbox". Two panes, marked with the hooks `data-pane="list"` (region
 //            "Conversation list") and `data-pane="thread"` (region "Conversation"). The list stays on the inline-start
 //            side in both directions (so it is on the right in Arabic). At 375 px one pane shows at a time.
-//  Filters   a tablist "Conversation filters" with tabs Mine, Unassigned, Held, Needs reply, All (All is selected on
-//            load and sends no filter; the others send ?mine=true, ?unassigned=true, ?held=true, ?needs_reply=true and
-//            no other of the four).
+//  Filters   ONE set (M15-IX review): the folder column, a listbox "Folders" with options All chats, Unassigned, Assigned
+//            to me, Needs reply, Held, Mentions, Pinned, Open, Resolved, then the live chat tags (All chats is selected on
+//            load and sends no filter; Held and Needs reply send ?held=true and ?needs_reply=true, the other folders
+//            ?folder=<code>, a tag ?tag_id=). While a thread is open on a narrower screen the column folds into a menu
+//            "Folders" behind the button [data-action="folder-menu"] at the top of the list pane (chooseFolder).
 //  List      list "Conversations"; a row is ONE button whose name starts with the person ("Test Contact One", or "Unknown
 //            sender" when the API omits the name); the selected row has aria-current="true". A row shows a <time
 //            datetime=last_message_at> and the badges "Window open" | "Window closed", "Opted out of marketing", "Held",
 //            "Needs reply". A row NEVER shows message text and the list never reads messages. Button "Load more" while
 //            next_cursor is given (the same filter is sent with the cursor).
-//  States    [data-state="loading"] (skeleton), [data-state="empty"] with the text of the tab: Mine "No conversations
-//            assigned to you.", Unassigned "No unassigned conversations.", Held "No held conversations.", Needs reply
-//            "Nothing needs a reply.", All "No conversations yet."; [data-state="error"] "Conversations could not be
+//  States    [data-state="loading"] (skeleton), [data-state="empty"] with the text of the folder: Assigned to me "No
+//            conversations assigned to you.", Unassigned "No unassigned conversations.", Held "No held conversations.",
+//            Needs reply "Nothing needs a reply.", All chats "No conversations yet."; [data-state="error"] "Conversations could not be
 //            loaded." with a button "Try again"; [data-state="not-permitted"] "You do not have access to the inbox."
 //            (for 403 AND 404); [data-state="offline"] "You are offline. The inbox needs a connection." when the browser
 //            is offline.
@@ -29,22 +31,23 @@
 //  Window    [data-state="window-open"] "Reply window open, 5 h 20 min left" (hours and minutes from the platform clock),
 //            or [data-state="window-closed"] "Reply window closed. Only a template can be sent."
 //  Composer  textbox "Message" and button "Send" (disabled while empty and while a send runs; disabled with the window
-//            closed), button "Send a template" (always enabled) opening dialog "Send a template" with a radiogroup
-//            "Templates" (radio name = template name, language and the words "Transactional" | "Marketing"), a button
-//            "Send template" (disabled until one is chosen) and "Cancel". The templates are read when the dialog opens.
+//            closed), button "Send a template" (always enabled) opening dialog "WhatsApp templates" with a list
+//            "Templates" (one button per template: its name, "CATEGORY | LANGUAGE" and its body) and "Close"; picking one
+//            opens "Send template message" (a Preview region and one required input per named variable, "Send" and
+//            "Cancel"; M15-TPL-SEND). The templates are read when the dialog opens.
 //            outside_window on a text reply opens this dialog with "The 24-hour window has closed, so only a template can
 //            be sent." and keeps the typed text. Refusals stay in the dialog as an alert: consent_missing "has not agreed
 //            to marketing messages", opted_out "opted out of marketing messages", template_not_sendable "cannot be sent
-//            right now", no_connection "WhatsApp is not connected". The API gives no template variables, so the picker
-//            sends body_values: {} (a contract gap, see the report).
+//            right now", no_connection "WhatsApp is not connected". A template's named variables each need a value
+//            (M15-TPL-SEND); one the sync has not read yet is sent with body_values: {} as before.
 //  Assign    buttons "Assign to me" (an unassigned thread), "Unassign" (an assigned one), "Assign to…" (a menu of the
-//            members from GET /v1/members, items named by e-mail). If-Match is the thread's ETag. 412 and 428 say
+//            people from GET /v1/conversations/{id}/assignable, items named by their display_name: no members.manage needed). If-Match is the thread's ETag. 412 and 428 say
 //            "Someone else changed this conversation" and read the thread again.
 //  Status    buttons "Resolve" (an open thread) and "Reopen" (a closed one), If-Match, no body.
 //  Badges    "Opted out of marketing" in the thread when opted_out. Region "First contact" with the referral headline
 //            only when the API returns referral_headline.
-//  Held      [data-state="held"] "This number is shared, or the sender has no phone number. Pick the patient to continue."
-//            with button "Pick the patient" (hook data-action="pick-patient") opening dialog "Pick the patient": textbox
+//  Held      [data-state="held"] "This number is shared, or the sender has no phone number. Pick the customer to continue."
+//            with button "Pick the customer" (hook data-action="pick-patient") opening dialog "Pick the customer": textbox
 //            "Search patients" (POST /v1/search {entity_type:'contact', name}), listbox "Patients found" (nothing before
 //            something is typed: never a candidate list), button "Use this patient" (disabled until one is chosen),
 //            "Cancel". Resolve-hold body {contact_id}; 409 "already has a patient"; 400 contact_does_not_use_number
@@ -56,12 +59,15 @@
 //  Hooks     data-action="send-template" (the "Send a template" button), data-action="pick-patient", data-action="book-visit";
 //            used by the right-to-left specs, which must not depend on English words.
 import type { Page } from '@playwright/test';
-import { expect, expectWrite, SESSION, test } from './fixtures';
+import { byMethod, expect, expectWrite, recordWrites, SESSION, test } from './fixtures';
 import { storageText } from './support/forms';
 import {
   badRequest,
+  chooseFolder,
   COLLEAGUE,
   expectInboxWrite,
+  folderColumn,
+  folderOption,
   indexedDbText,
   inboxScene,
   listPane,
@@ -70,9 +76,10 @@ import {
   openInbox,
   threadPane,
   type SceneOpts,
+  TAG_FOLLOW_UP,
 } from './support/inbox';
 import { scenarioWindowText } from './support/inbox-text';
-import { conversation, heldConversation, id, inboxId, INBOX_NOW, json, message, paged, refuse, slow, template } from './support/synthetic';
+import { conversation, heldConversation, id, inboxId, INBOX_NOW, json, message, mockApi, page1, paged, refuse, slow, template } from './support/synthetic';
 
 const C1 = inboxId('conversation', 1);
 const THREAD = `/v1/conversations/${C1}`;
@@ -96,32 +103,34 @@ const send = (page: Page) => threadPane(page).getByRole('button', { name: 'Send'
 const dialog = (page: Page, name: string) => page.getByRole('dialog', { name });
 
 test.describe('the list: filters and rows', () => {
-  test('the five tabs exist, All is selected on load and asks for no filter', async ({ browser }) => {
+  test('the folders exist, All chats is selected on load and asks for no filter; there are no filter tabs', async ({ browser }) => {
     const { page, s } = await load(browser);
-    const tabs = page.getByRole('tablist', { name: 'Conversation filters' }).getByRole('tab');
-    await expect(tabs).toHaveText(['Mine', 'Unassigned', 'Held', 'Needs reply', 'All']);
-    await expect(page.getByRole('tab', { name: 'All', exact: true })).toHaveAttribute('aria-selected', 'true');
+    await expect(folderColumn(page).locator('[data-folder]')).toHaveText([
+      /^All chats/, /^Unassigned/, /^Assigned to me/, /^Needs reply/, /^Held/, /^Mentions/, /^Pinned/, /^Open/, /^Resolved/,
+    ]);
+    await expect(folderOption(page, 'All chats')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByRole('tab')).toHaveCount(0); // one set of filters, not two
     await expect(listPane(page).getByRole('list', { name: 'Conversations' }).getByRole('listitem')).toHaveCount(2);
     const first = s.list.urls[0];
-    for (const k of ['mine', 'unassigned', 'held', 'needs_reply']) expect(first?.searchParams.has(k), `no ${k} on All`).toBe(false);
+    for (const k of ['mine', 'unassigned', 'held', 'needs_reply', 'folder']) expect(first?.searchParams.has(k), `no ${k} on All chats`).toBe(false);
   });
 
-  for (const [tab, param] of [
-    ['Mine', 'mine'],
-    ['Unassigned', 'unassigned'],
-    ['Held', 'held'],
-    ['Needs reply', 'needs_reply'],
+  for (const [name, param, value] of [
+    ['Assigned to me', 'folder', 'mine'],
+    ['Unassigned', 'folder', 'unassigned'],
+    ['Held', 'held', 'true'],
+    ['Needs reply', 'needs_reply', 'true'],
   ] as const) {
-    test(`the ${tab} tab asks for ?${param}=true and for no other filter`, async ({ browser }) => {
+    test(`the ${name} folder asks for ?${param}=${value} and for no other filter`, async ({ browser }) => {
       const { page, s } = await load(browser);
-      await page.getByRole('tab', { name: tab, exact: true }).click();
-      await expect(page.getByRole('tab', { name: tab, exact: true })).toHaveAttribute('aria-selected', 'true');
-      await expect.poll(() => s.list.urls.at(-1)?.searchParams.get(param)).toBe('true');
+      await folderOption(page, name).click();
+      await expect(folderOption(page, name)).toHaveAttribute('aria-selected', 'true');
+      await expect.poll(() => s.list.urls.at(-1)?.searchParams.get(param)).toBe(value);
       const last = s.list.urls.at(-1);
-      for (const other of ['mine', 'unassigned', 'held', 'needs_reply'].filter((k) => k !== param)) {
-        expect(last?.searchParams.has(other), `${other} is not sent on ${tab}`).toBe(false);
+      for (const other of ['mine', 'unassigned', 'held', 'needs_reply', 'folder'].filter((k) => k !== param)) {
+        expect(last?.searchParams.has(other), `${other} is not sent on ${name}`).toBe(false);
       }
-      await page.getByRole('tab', { name: 'All', exact: true }).click();
+      await folderOption(page, 'All chats').click();
       await expect.poll(() => s.list.urls.at(-1)?.searchParams.has(param)).toBe(false);
     });
   }
@@ -149,25 +158,26 @@ test.describe('the list: filters and rows', () => {
     expect(s.messages.urls, 'the list never reads messages').toHaveLength(0);
   });
 
-  test('an empty state per tab says what is empty, and the rows are there on All', async ({ browser }) => {
+  test('an empty state per folder says what is empty, the list pane names the folder, and the rows are there on All chats', async ({ browser }) => {
     const rows = [conversation(1, { assignee_membership_id: COLLEAGUE, needs_reply: false })];
     const { page } = await load(browser, { rows });
-    for (const [tab, text] of [
-      ['Mine', 'No conversations assigned to you.'],
+    for (const [name, text] of [
+      ['Assigned to me', 'No conversations assigned to you.'],
       ['Unassigned', 'No unassigned conversations.'],
       ['Held', 'No held conversations.'],
       ['Needs reply', 'Nothing needs a reply.'],
     ] as const) {
-      await page.getByRole('tab', { name: tab, exact: true }).click();
+      await folderOption(page, name).click();
       await expect(page.locator('[data-state="empty"]')).toContainText(text);
+      await expect(listPane(page).getByRole('heading', { name, level: 2 })).toBeVisible();
       await expect(listPane(page).getByRole('button')).toHaveCount(0);
     }
-    await page.getByRole('tab', { name: 'All', exact: true }).click();
+    await folderOption(page, 'All chats').click();
     await expect(row(page, 'Test Contact One')).toBeVisible();
     await expect(page.locator('[data-state="empty"]')).toHaveCount(0);
   });
 
-  test('no conversations at all: the All tab says "No conversations yet."', async ({ browser }) => {
+  test('no conversations at all: All chats says "No conversations yet."', async ({ browser }) => {
     const { page } = await load(browser, { rows: [] });
     await expect(page.locator('[data-state="empty"]')).toContainText('No conversations yet.');
   });
@@ -204,7 +214,7 @@ test.describe('the list: filters and rows', () => {
       await s.install(page, { '/v1/conversations': refuse(status, status === 403 ? 'forbidden' : 'not_found', 'x') });
       await page.goto('/inbox');
       await expect(page.locator('[data-state="not-permitted"]')).toContainText('You do not have access to the inbox.');
-      await expect(page.getByRole('tab')).toHaveCount(0);
+      await expect(folderColumn(page)).toHaveCount(0);
     });
   }
 
@@ -228,7 +238,7 @@ test.describe('the list: filters and rows', () => {
       },
     });
     await page.goto('/inbox');
-    await page.getByRole('tab', { name: 'Needs reply', exact: true }).click();
+    await folderOption(page, 'Needs reply').click();
     await expect(row(page, 'Test Contact One')).toBeVisible();
     await expect(row(page, 'Test Contact Two')).toHaveCount(0);
     await listPane(page).getByRole('button', { name: 'Load more' }).click();
@@ -249,9 +259,9 @@ test.describe('the thread: reading, the window, the composer', () => {
     await expect(items.nth(0)).toContainText('Test message 1');
     await expect(items.nth(1)).toContainText('Test message 2');
     await expect(items.nth(2)).toContainText('Test message 3');
-    await expect(items.nth(0)).toContainText('From the patient');
+    await expect(items.nth(0)).toContainText('From the customer');
     await expect(items.nth(1)).toContainText('From us');
-    await expect(items.nth(2)).toContainText('From the patient');
+    await expect(items.nth(2)).toContainText('From the customer');
     await expect(items.nth(0).locator('time')).toHaveAttribute('datetime', newestFirst()[2]?.sent_at ?? '');
     expect(s.messages.urls.at(-1)?.searchParams.get('order')).toBe('newest');
     expect(s.messages.urls.at(-1)?.pathname).toBe(`${THREAD}/messages`);
@@ -350,35 +360,51 @@ test.describe('the thread: reading, the window, the composer', () => {
     await openThread(page);
     await composer(page).fill('Test reply too late');
     await send(page).click();
-    const dlg = dialog(page, 'Send a template');
+    const dlg = dialog(page, 'WhatsApp templates');
     await expect(dlg).toContainText('The 24-hour window has closed, so only a template can be sent.');
-    await expect(dlg.getByRole('radiogroup', { name: 'Templates' }).getByRole('radio')).toHaveCount(2);
+    await expect(dlg.getByRole('list', { name: 'Templates' }).getByRole('button')).toHaveCount(2);
     expect(s.reply.sent).toHaveLength(1);
     await page.keyboard.press('Escape');
     await expect(composer(page)).toHaveValue('Test reply too late'); // not lost
   });
 
-  test('a template is read when the dialog opens, shows its category, and is sent as exactly {template_name, language, body_values}', async ({ browser }) => {
-    const { page, s } = await load(browser);
+  // M15-TPL-SEND: the template's variable is NAMED ({{variable_1}}) and must be filled before it is sent
+  test('a template is read when the dialog opens, shows its category and body, refuses an empty variable, and is sent as exactly {template_name, language, body_values} keyed by name', async ({ browser }) => {
+    const { page, s } = await load(browser, {
+      templates: [
+        template('test_visit_reminder', {
+          meta_category: 'UTILITY',
+          body: 'Your visit is at {{variable_1}}.',
+          variables: ['variable_1'],
+          header: 'none',
+        }),
+        template('test_offer', { category: 'marketing' }),
+      ],
+    });
     await openThread(page);
     expect(s.templates.urls, 'templates are read on demand').toHaveLength(0);
     await threadPane(page).getByRole('button', { name: 'Send a template' }).click();
-    const dlg = dialog(page, 'Send a template');
-    const group = dlg.getByRole('radiogroup', { name: 'Templates' });
-    await expect(group.getByRole('radio')).toHaveCount(2);
+    const dlg = dialog(page, 'WhatsApp templates');
+    const cards = dlg.getByRole('list', { name: 'Templates' }).getByRole('button');
+    await expect(cards).toHaveCount(2);
     expect(s.templates.urls[0]?.pathname).toBe(`${THREAD}/templates`);
-    await expect(group.getByRole('radio', { name: /Test visit reminder.*English.*Transactional/ })).toBeVisible();
-    await expect(group.getByRole('radio', { name: /Test offer.*English.*Marketing/ })).toBeVisible();
-    await expect(dlg.getByRole('button', { name: 'Send template' })).toBeDisabled(); // none chosen yet
+    await expect(cards.filter({ hasText: 'Test visit reminder' })).toContainText('Utility · English');
+    await expect(cards.filter({ hasText: 'Test visit reminder' })).toContainText('Your visit is at {{variable_1}}.');
+    await cards.filter({ hasText: 'Test visit reminder' }).click();
+    const form = dialog(page, 'Send template message');
+    await form.getByRole('button', { name: 'Send', exact: true }).click();
+    await expect(form).toContainText('Enter a value for Variable 1.');
+    expect(s.reply.sent).toHaveLength(0); // refused here, before any request
     const before = s.messages.urls.length;
-    await group.locator('label').filter({ hasText: 'Test visit reminder' }).click();
-    await dlg.getByRole('button', { name: 'Send template' }).click();
+    await form.getByRole('textbox', { name: /Variable 1/ }).fill('10:30');
+    await expect(form.getByRole('region', { name: 'Preview' })).toContainText('Your visit is at 10:30.');
+    await form.getByRole('button', { name: 'Send', exact: true }).click();
     await expect(page.getByRole('dialog')).toHaveCount(0);
     expect(s.reply.sent).toHaveLength(1);
     expectInboxWrite(s.reply.sent[0], {
       path: `${THREAD}/reply`,
       ifMatch: null,
-      body: { template_name: 'test_visit_reminder', language: 'en', body_values: {} },
+      body: { template_name: 'test_visit_reminder', language: 'en', body_values: { variable_1: '10:30' } },
     });
     await expect.poll(() => s.messages.urls.length).toBeGreaterThan(before);
   });
@@ -389,7 +415,7 @@ test.describe('the thread: reading, the window, the composer', () => {
     const trigger = threadPane(page).getByRole('button', { name: 'Send a template' });
     await trigger.focus();
     await page.keyboard.press('Enter');
-    await expect(dialog(page, 'Send a template')).toBeVisible();
+    await expect(dialog(page, 'WhatsApp templates')).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect(trigger).toBeFocused();
@@ -400,25 +426,25 @@ test.describe('the thread: reading, the window, the composer', () => {
     const { page } = await load(browser, { templates: [] });
     await openThread(page);
     await threadPane(page).getByRole('button', { name: 'Send a template' }).click();
-    const dlg = dialog(page, 'Send a template');
+    const dlg = dialog(page, 'WhatsApp templates');
     await expect(dlg).toContainText('No templates can be sent on this conversation.');
-    await expect(dlg.getByRole('radio')).toHaveCount(0);
-    await expect(dlg.getByRole('button', { name: 'Send template' })).toBeDisabled();
+    await expect(dlg.getByRole('list', { name: 'Templates' })).toHaveCount(0);
+    await expect(dlg.getByRole('button', { name: 'Send', exact: true })).toHaveCount(0);
   });
 
   for (const [code, words] of [
     ['consent_missing', 'has not agreed to marketing messages'],
     ['opted_out', 'opted out of marketing messages'],
     ['template_not_sendable', 'cannot be sent right now'],
-    ['no_connection', 'WhatsApp is not connected'],
+    ['no_connection', 'has no WhatsApp number chosen for sending'],
   ] as const) {
     test(`template refusal ${code} is said in words in the dialog, the raw code is never shown, nothing else changes`, async ({ browser }) => {
       const { page, s } = await load(browser, { reply: [badRequest(code, 'template_name')] });
       await openThread(page);
       await threadPane(page).getByRole('button', { name: 'Send a template' }).click();
-      const dlg = dialog(page, 'Send a template');
-      await dlg.getByRole('radiogroup', { name: 'Templates' }).locator('label').filter({ hasText: 'Test offer' }).click();
-      await dlg.getByRole('button', { name: 'Send template' }).click();
+      await dialog(page, 'WhatsApp templates').getByRole('button', { name: /Test offer/ }).click();
+      const dlg = dialog(page, 'Send template message');
+      await dlg.getByRole('button', { name: 'Send', exact: true }).click();
       await expect(dlg.getByRole('alert')).toContainText(words);
       await expect(dlg.getByRole('alert')).not.toContainText(code);
       await expect(dlg).toBeVisible(); // stays open so another template can be picked
@@ -447,11 +473,13 @@ test.describe('the thread: reading, the window, the composer', () => {
 });
 
 test.describe('assignment, resolve and reopen', () => {
-  test('Assign to… lists the members and assigns with If-Match and the exact body, then reads the thread again', async ({ browser }) => {
+  test('Assign to… lists the people of the thread\'s assignable read (GET /v1/members is refused for this caller) and assigns with If-Match and the exact body, then reads the thread again', async ({ browser }) => {
     const { page, s } = await load(browser);
     await openThread(page);
     const reads = s.detailReads.length;
     await threadPane(page).getByRole('button', { name: 'Assign to…' }).click();
+    // the menu came from the thread's own assignable route, for this thread, and the member list was never needed
+    await expect.poll(() => s.assignable.urls.map((u) => u.pathname)).toContain(`${THREAD}/assignable`);
     await page.getByRole('menuitem', { name: 'test.colleague@example.invalid' }).click();
     expect(s.assign.sent).toHaveLength(1);
     expectInboxWrite(s.assign.sent[0], { path: `${THREAD}/assign`, ifMatch: '"1"', body: { membership_id: COLLEAGUE } });
@@ -537,14 +565,14 @@ test.describe('a held thread: pick the patient', () => {
     const { page, s } = await load(browser, heldScene());
     await openHeld(page);
     await expect(threadPane(page).locator('[data-state="held"]')).toContainText(
-      'This number is shared, or the sender has no phone number. Pick the patient to link this conversation.',
+      'This number is shared, or the sender has no phone number. Pick the customer to link this conversation.',
     );
     await expect(threadPane(page)).not.toContainText('Test Contact One'); // never a candidate in the banner
-    await threadPane(page).getByRole('button', { name: 'Pick the patient' }).click();
-    const dlg = dialog(page, 'Pick the patient');
-    await expect(dlg.getByLabel('Search patients')).toBeVisible();
+    await threadPane(page).getByRole('button', { name: 'Pick the customer' }).click();
+    const dlg = dialog(page, 'Pick the customer');
+    await expect(dlg.getByLabel('Search customers')).toBeVisible();
     await expect(dlg.getByRole('option')).toHaveCount(0);
-    await expect(dlg.getByRole('button', { name: 'Use this patient' })).toBeDisabled();
+    await expect(dlg.getByRole('button', { name: 'Use this customer' })).toBeDisabled();
     await page.waitForTimeout(500); // longer than any debounce
     expect(s.search.sent, 'no search before something is typed').toHaveLength(0);
   });
@@ -553,16 +581,16 @@ test.describe('a held thread: pick the patient', () => {
     const { page, s } = await load(browser, heldScene());
     await openHeld(page);
     const reads = s.detailReads.length;
-    await threadPane(page).getByRole('button', { name: 'Pick the patient' }).click();
-    const dlg = dialog(page, 'Pick the patient');
-    await dlg.getByLabel('Search patients').fill('Test Con');
-    await expect(dlg.getByRole('listbox', { name: 'Patients found' }).getByRole('option')).toHaveCount(2);
+    await threadPane(page).getByRole('button', { name: 'Pick the customer' }).click();
+    const dlg = dialog(page, 'Pick the customer');
+    await dlg.getByLabel('Search customers').fill('Test Con');
+    await expect(dlg.getByRole('listbox', { name: 'Customers found' }).getByRole('option')).toHaveCount(2);
     expect(s.search.sent).toHaveLength(1);
     expect(s.search.sent[0]?.method).toBe('POST');
     expect(s.search.sent[0]?.path).toBe('/v1/search');
     expect(s.search.sent[0]?.body).toMatchObject({ entity_type: 'contact', name: 'Test Con' });
     await dlg.getByRole('option', { name: /Test Contact One/ }).click();
-    await dlg.getByRole('button', { name: 'Use this patient' }).click();
+    await dlg.getByRole('button', { name: 'Use this customer' }).click();
     await expect(page.getByRole('dialog')).toHaveCount(0);
     expect(s.resolveHold.sent).toHaveLength(1);
     expectInboxWrite(s.resolveHold.sent[0], { path: `/v1/conversations/${HELD}/resolve-hold`, ifMatch: null, body: { contact_id: id('contact', 1) } });
@@ -573,24 +601,24 @@ test.describe('a held thread: pick the patient', () => {
   test('409 says the conversation already has a patient and reads the thread again; the dialog does not claim success', async ({ browser }) => {
     const { page, s } = await load(browser, heldScene({ resolveHold: [refuse(409, 'conversation_already_linked', 'Conflict')] }));
     await openHeld(page);
-    await threadPane(page).getByRole('button', { name: 'Pick the patient' }).click();
-    const dlg = dialog(page, 'Pick the patient');
-    await dlg.getByLabel('Search patients').fill('Test Con');
+    await threadPane(page).getByRole('button', { name: 'Pick the customer' }).click();
+    const dlg = dialog(page, 'Pick the customer');
+    await dlg.getByLabel('Search customers').fill('Test Con');
     await dlg.getByRole('option', { name: /Test Contact One/ }).click();
     const reads = s.detailReads.length;
-    await dlg.getByRole('button', { name: 'Use this patient' }).click();
-    await expect(page.getByRole('alert').filter({ hasText: 'already has a patient' })).toBeVisible();
+    await dlg.getByRole('button', { name: 'Use this customer' }).click();
+    await expect(page.getByRole('alert').filter({ hasText: 'already has a customer' })).toBeVisible();
     await expect.poll(() => s.detailReads.length).toBeGreaterThan(reads);
   });
 
   test('a patient who does not use the number is refused in words, and the dialog stays open to pick another', async ({ browser }) => {
     const { page } = await load(browser, heldScene({ resolveHold: [badRequest('contact_does_not_use_number', 'contact_id')] }));
     await openHeld(page);
-    await threadPane(page).getByRole('button', { name: 'Pick the patient' }).click();
-    const dlg = dialog(page, 'Pick the patient');
-    await dlg.getByLabel('Search patients').fill('Test Con');
+    await threadPane(page).getByRole('button', { name: 'Pick the customer' }).click();
+    const dlg = dialog(page, 'Pick the customer');
+    await dlg.getByLabel('Search customers').fill('Test Con');
     await dlg.getByRole('option', { name: /Test Contact Two/ }).click();
-    await dlg.getByRole('button', { name: 'Use this patient' }).click();
+    await dlg.getByRole('button', { name: 'Use this customer' }).click();
     await expect(dlg.getByRole('alert')).toContainText('does not use this phone number');
     await expect(dlg.getByRole('alert')).not.toContainText('contact_does_not_use_number');
     await expect(dlg).toBeVisible();
@@ -599,21 +627,21 @@ test.describe('a held thread: pick the patient', () => {
   test('Escape closes the picker with nothing sent and focus back on the button that opened it', async ({ browser }) => {
     const { page, s } = await load(browser, heldScene());
     await openHeld(page);
-    const trigger = threadPane(page).getByRole('button', { name: 'Pick the patient' });
+    const trigger = threadPane(page).getByRole('button', { name: 'Pick the customer' });
     await trigger.focus();
     await page.keyboard.press('Enter');
-    await expect(dialog(page, 'Pick the patient')).toBeVisible();
+    await expect(dialog(page, 'Pick the customer')).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect(trigger).toBeFocused();
     expect(s.resolveHold.sent).toHaveLength(0);
   });
 
-  test('a resolved thread shows no held banner and no Pick the patient', async ({ browser }) => {
+  test('a resolved thread shows no held banner and no Pick the customer', async ({ browser }) => {
     const { page } = await load(browser, heldScene());
     await openThread(page);
     await expect(threadPane(page).locator('[data-state="held"]')).toHaveCount(0);
-    await expect(threadPane(page).getByRole('button', { name: 'Pick the patient' })).toHaveCount(0);
+    await expect(threadPane(page).getByRole('button', { name: 'Pick the customer' })).toHaveCount(0);
   });
 });
 
@@ -695,8 +723,8 @@ test.describe('quick booking from a conversation (PADR-078)', () => {
     await row(page, 'Unknown sender').click();
     const button = threadPane(page).getByRole('button', { name: 'Book appointment' });
     await expect(button).toBeDisabled();
-    await expect(button).toHaveAccessibleDescription(/Pick the patient first/);
-    await expect(threadPane(page).getByText('Pick the patient first')).toBeVisible();
+    await expect(button).toHaveAccessibleDescription(/Pick the customer first/);
+    await expect(threadPane(page).getByText('Pick the customer first')).toBeVisible();
     await button.click({ force: true }).catch(() => undefined);
     await expect(page.getByRole('dialog')).toHaveCount(0);
     expect(s.bookings.sent).toHaveLength(0);
@@ -711,7 +739,7 @@ test.describe('privacy: nothing about a person is in the address, the title or t
   const DRAFT = 'quokka-draft';
   const bodies = () => [message(3, { body: `${MARK} three` }), message(2, { direction: 'outbound', body: `${MARK} two` }), message(1, { body: `${MARK} one` })];
   const older = [message(9, { body: `${MARK} older`, sent_at: minutes(-500) })];
-  const ALLOWED_KEYS = new Set(['limit', 'cursor', 'mine', 'unassigned', 'held', 'needs_reply', 'order', 'status', 'channel', 'identity_state', 'contact_id', 'location_id']);
+  const ALLOWED_KEYS = new Set(['limit', 'cursor', 'mine', 'unassigned', 'held', 'needs_reply', 'folder', 'tag_id', 'order', 'status', 'channel', 'identity_state', 'contact_id', 'location_id']);
 
   async function assertClean(page: Page, requested: string[]) {
     expect(page.url()).not.toMatch(/Test|zebra|quokka|9715000|Contact/i);
@@ -738,8 +766,8 @@ test.describe('privacy: nothing about a person is in the address, the title or t
     await threadPane(page).getByRole('button', { name: 'Load earlier messages' }).click();
     await expect(threadPane(page)).toContainText(`${MARK} older`);
     await composer(page).fill(DRAFT);
-    await page.getByRole('tab', { name: 'Mine', exact: true }).click();
-    await page.getByRole('tab', { name: 'All', exact: true }).click();
+    await chooseFolder(page, 'Assigned to me'); // a thread is open at 1280 px: the compact folder menu
+    await chooseFolder(page, 'All chats');
     await assertClean(page, requested);
     expect(requested.length).toBeGreaterThan(3); // the check saw real traffic
   });
@@ -787,27 +815,27 @@ test.describe('review fixes: the name, the refresh, the window, detached threads
     const { page, s } = await load(browser, { rows: [heldConversation(9)] });
     await row(page, 'Unknown sender').click();
     await expect(threadPane(page).getByRole('heading', { name: 'Unknown sender', level: 2 })).toBeVisible();
-    await threadPane(page).getByRole('button', { name: 'Pick the patient' }).click();
-    const dlg = dialog(page, 'Pick the patient');
-    await dlg.getByLabel('Search patients').fill('Test Con');
+    await threadPane(page).getByRole('button', { name: 'Pick the customer' }).click();
+    const dlg = dialog(page, 'Pick the customer');
+    await dlg.getByLabel('Search customers').fill('Test Con');
     await dlg.getByRole('option', { name: /Test Contact One/ }).click();
     s.rows[0] = conversation(9, { contact_id: id('contact', 1), contact_display_name: 'Test Contact One' }); // what the server answers next
-    await dlg.getByRole('button', { name: 'Use this patient' }).click();
+    await dlg.getByRole('button', { name: 'Use this customer' }).click();
     await expect(threadPane(page).getByRole('heading', { name: 'Test Contact One', level: 2 })).toBeVisible();
     await expect(threadPane(page).getByRole('heading', { name: 'Unknown sender' })).toHaveCount(0);
   });
 
-  test('picking the patient from the Held tab: the row leaves that tab, the heading still gets the name', async ({ browser }) => {
+  test('picking the patient from the Held folder: the row leaves that folder, the heading still gets the name', async ({ browser }) => {
     const { page, s } = await load(browser, { rows: [heldConversation(9), conversation(2)] });
-    await page.getByRole('tab', { name: 'All', exact: true }).click(); // All is read once, so its rows are in memory
-    await page.getByRole('tab', { name: 'Held', exact: true }).click();
+    // All chats is read on load, so its rows are in memory
+    await folderOption(page, 'Held').click();
     await row(page, 'Unknown sender').click();
-    await threadPane(page).getByRole('button', { name: 'Pick the patient' }).click();
-    const dlg = dialog(page, 'Pick the patient');
-    await dlg.getByLabel('Search patients').fill('Test Con');
+    await threadPane(page).getByRole('button', { name: 'Pick the customer' }).click();
+    const dlg = dialog(page, 'Pick the customer');
+    await dlg.getByLabel('Search customers').fill('Test Con');
     await dlg.getByRole('option', { name: /Test Contact One/ }).click();
     s.rows[0] = conversation(9, { contact_id: id('contact', 1), contact_display_name: 'Test Contact One' });
-    await dlg.getByRole('button', { name: 'Use this patient' }).click();
+    await dlg.getByRole('button', { name: 'Use this customer' }).click();
     await expect(listPane(page).getByText('No held conversations.')).toBeVisible();
     await expect(threadPane(page).getByRole('heading', { name: 'Test Contact One', level: 2 })).toBeVisible();
   });
@@ -880,24 +908,42 @@ test.describe('review fixes: the name, the refresh, the window, detached threads
     await expect(send(page)).toBeDisabled();
     await expect(threadPane(page).getByRole('button', { name: 'Send a template' })).toBeDisabled();
     await expect(threadPane(page).locator('[data-state="detached"]')).toContainText('no longer linked');
-    await expect(threadPane(page)).not.toContainText('Pick the patient first');
+    await expect(threadPane(page)).not.toContainText('Pick the customer first');
     await expect(threadPane(page)).not.toContainText('Reopen it first');
     await expect(threadPane(page).getByRole('button', { name: 'Book appointment' })).toBeDisabled();
   });
 
-  test('the selected filter tab is clearly marked beyond its colour', async ({ browser }) => {
+  test('the open folder is marked beyond its colour, and the list pane names it', async ({ browser }) => {
     const { page } = await load(browser);
-    const all = page.getByRole('tab', { name: 'All', exact: true });
-    const mine = page.getByRole('tab', { name: 'Mine', exact: true });
-    const edge = (l: import('@playwright/test').Locator) =>
-      l.evaluate((el) => {
-        const c = getComputedStyle(el);
-        return `${c.borderBottomWidth} ${c.borderBottomColor}`;
-      });
-    expect(await edge(all)).toMatch(/^2px rgb/); // the open tab has an accent underline
-    expect(await edge(mine)).toMatch(/^2px rgba\(0, 0, 0, 0\)/); // the others keep the room but draw nothing
-    const track = await page.getByRole('tablist', { name: 'Conversation filters' }).evaluate((el) => getComputedStyle(el).backgroundColor);
-    expect(track).not.toBe('rgba(0, 0, 0, 0)'); // the track stays
+    await expect(folderOption(page, 'All chats')).toHaveAttribute('aria-selected', 'true');
+    await expect(folderOption(page, 'Assigned to me')).toHaveAttribute('aria-selected', 'false');
+    const weight = (name: string) => folderOption(page, name).evaluate((el) => Number(getComputedStyle(el).fontWeight));
+    expect(await weight('All chats')).toBeGreaterThan(await weight('Assigned to me')); // weight, not colour alone
+    await expect(listPane(page).getByRole('heading', { name: 'All chats', level: 2 })).toBeVisible();
+  });
+
+  test('the folder column is one tab stop: the arrow keys move between folders, Enter opens one', async ({ browser }) => {
+    const { page, s } = await load(browser);
+    const reads = s.list.urls.length;
+    await folderOption(page, 'All chats').focus();
+    await page.keyboard.press('ArrowDown');
+    await expect(folderOption(page, 'Unassigned')).toBeFocused();
+    expect(s.list.urls.length, 'an arrow key alone reads nothing').toBe(reads);
+    await page.keyboard.press('Enter');
+    await expect(folderOption(page, 'Unassigned')).toHaveAttribute('aria-selected', 'true');
+    await expect.poll(() => s.list.urls.at(-1)?.searchParams.get('folder')).toBe('unassigned');
+    await expect(folderColumn(page).locator('[tabindex="0"]')).toHaveCount(1);
+  });
+
+  test('with a thread open on a narrower screen the column folds into the folder menu, and the thread keeps its room', async ({ browser }) => {
+    const { page, s } = await load(browser);
+    await openThread(page);
+    await expect(folderColumn(page)).toHaveCount(0);
+    const width = await threadPane(page).evaluate((el) => el.getBoundingClientRect().width);
+    expect(width).toBeGreaterThan(480);
+    await chooseFolder(page, 'Resolved');
+    await expect.poll(() => s.list.urls.at(-1)?.searchParams.get('folder')).toBe('resolved');
+    await expect(listPane(page).locator('[data-action="folder-menu"]')).toContainText('Resolved');
   });
 
   test('the book button and the sheet title are the same words', async ({ browser }) => {
@@ -914,23 +960,29 @@ test.describe('review fixes: the name, the refresh, the window, detached threads
     await expect(composer(page)).toBeEnabled();
   });
 
-  test('a failed delivery says what to do next', async ({ browser }) => {
-    const out = { ...message(2, { direction: 'outbound' }), delivery_status: 'failed' };
+  test('a failed delivery says why (WhatsApp\'s code in words) and what to do next', async ({ browser }) => {
+    const out = {
+      ...message(2, { direction: 'outbound' }),
+      delivery_status: 'failed',
+      delivery_error: 'delivery_failed',
+      delivery_failure_code: 132000,
+    };
     const { page } = await load(browser, { messages: json({ data: [message(3), out, message(1)], next_cursor: null }) });
     await openThread(page);
     const item = threadPane(page).getByRole('list', { name: 'Messages' }).getByRole('listitem').nth(1);
     await expect(item).toContainText('Delivery: Failed');
+    await expect(item).toContainText('WhatsApp refused: the template variables do not match.');
     await expect(item).toContainText('Try again or send a template.');
   });
 
-  test('templates are shown by a plain title and the language by name, never the machine name', async ({ browser }) => {
-    const { page } = await load(browser, { templates: [template('test_visit_reminder', { language: 'ar' }), template('test_offer', { language: 'xx' })] });
+  test('templates are shown by a plain title, never the machine name, with the category and the language name (Utility · Arabic)', async ({ browser }) => {
+    const { page } = await load(browser, { templates: [template('test_visit_reminder', { language: 'ar', meta_category: 'UTILITY' }), template('test_offer', { language: 'xx' })] });
     await openThread(page);
     await threadPane(page).getByRole('button', { name: 'Send a template' }).click();
-    const group = dialog(page, 'Send a template').getByRole('radiogroup', { name: 'Templates' });
+    const group = dialog(page, 'WhatsApp templates').getByRole('list', { name: 'Templates' });
     await expect(group).toContainText('Test visit reminder');
-    await expect(group).toContainText('Arabic');
-    await expect(group).toContainText('xx'); // an unknown code falls back to the code
+    await expect(group).toContainText('Utility · Arabic');
+    await expect(group).toContainText('Transactional · xx'); // no WhatsApp category yet: ours
     await expect(group).not.toContainText('test_visit_reminder');
   });
 });
@@ -972,5 +1024,55 @@ test.describe('review fixes: after an action focus stays and the change is annou
     await threadPane(page).getByRole('button', { name: 'Reopen' }).click();
     await expect(threadPane(page).getByRole('heading', { name: 'Test Contact One', level: 2 })).toBeFocused();
     await expect(announce(page)).toHaveText('Conversation reopened');
+  });
+});
+
+test.describe('the folder column and the inbox setup (M15-IX)', () => {
+  test('the folders show their counts from GET /v1/conversations/counts, and a folder asks the list for it', async ({ browser }) => {
+    const { page, s } = await load(browser);
+    await expect(folderOption(page, 'Unassigned')).toContainText('197');
+    await expect(folderOption(page, 'Assigned to me')).toContainText('3');
+    await expect(folderOption(page, 'Resolved')).toContainText('12');
+    expect(s.counts.urls.length).toBeGreaterThan(0);
+    await folderOption(page, 'Unassigned').click();
+    await expect(folderOption(page, 'Unassigned')).toHaveAttribute('aria-selected', 'true');
+    await expect.poll(() => s.list.urls.at(-1)?.searchParams.get('folder')).toBe('unassigned');
+    // negative: the first read (All chats) sent no folder, and a count of 0 is still drawn (not hidden as "nothing")
+    expect(s.list.urls[0]?.searchParams.has('folder')).toBe(false);
+    await expect(folderOption(page, 'Mentions')).toContainText('0');
+  });
+
+  test('the chat tags are filters: a live tag asks the list for it, a retired tag is not offered', async ({ browser }) => {
+    const { page, s } = await load(browser);
+    await expect(folderColumn(page).getByText('Chat tags')).toBeVisible();
+    await expect(folderOption(page, 'Old campaign')).toHaveCount(0);
+    await folderOption(page, 'Follow up').click();
+    await expect.poll(() => s.list.urls.at(-1)?.searchParams.get('tag_id')).toBe(TAG_FOLLOW_UP);
+    // no chat carries it: the empty state names the tag
+    await expect(page.locator('[data-state="empty"]')).toContainText('Follow up');
+    // choosing it again clears the filter
+    await folderOption(page, 'Follow up').click();
+    await expect.poll(() => s.list.urls.at(-1)?.searchParams.has('tag_id')).toBe(false);
+  });
+
+  test('Settings > Inbox setup: the preview switch is on, and turning it off sends exactly one PUT with the flag', async ({ browser }) => {
+    const page = await openInbox(browser);
+    const put = recordWrites(json({ message_preview: false, auto_assign: [] }));
+    await mockApi(page, {
+      '/v1/inbox/settings': byMethod({ GET: json({ message_preview: true, auto_assign: [] }) }),
+      '/v1/inbox/settings/message-preview': put,
+      '/v1/inbox/availability': json({ data: [] }),
+      '/v1/teams': json({ data: [] }),
+      '/v1/conversation-tags': json({ data: [] }),
+      '/v1/members': page1([]),
+    });
+    await page.goto('/settings/inbox/setup');
+    await expect(page.getByRole('heading', { name: 'Inbox setup' }).first()).toBeVisible();
+    const preview = page.getByRole('switch', { name: 'Show the last message in the chat list' });
+    await expect(preview).toBeChecked();
+    expect(put.sent).toHaveLength(0); // nothing is written by opening the page
+    await preview.click();
+    await expect.poll(() => put.sent.length).toBe(1);
+    expectWrite(put.sent[0], { method: 'PUT', path: '/v1/inbox/settings/message-preview', body: { message_preview: false } });
   });
 });

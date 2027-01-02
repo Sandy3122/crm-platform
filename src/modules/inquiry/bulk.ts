@@ -406,18 +406,21 @@ export async function bulkBatch(
     origin: 'user',
   };
   const results: { inquiryId: string; outcome: BulkItemOutcome; code: string | null }[] = [];
+  // a running job blocks the delete of its stage (PADR-107): only a finished one loses it
+  const stageId = job.stage_id;
+  if (stageId === null) throw new Error('bulk_job_stage_deleted');
   for (const id of todo) {
     // between records: once the work item gave up, stop (the transaction rolls back, nothing is half-recorded)
     d.signal?.throwIfAborted();
     if (recorded.has(id)) continue;
-    const decision = decide(grants, candidates.get(id), job.stage_id);
+    const decision = decide(grants, candidates.get(id), stageId);
     if (decision !== 'change') {
       results.push({ inquiryId: id, outcome: decision, code: decision });
       continue;
     }
     try {
       await moveStage(c, id, {
-        stageId: job.stage_id,
+        stageId,
         lostReasonId: job.lost_reason_id,
         skipIfAlready: true,
       });

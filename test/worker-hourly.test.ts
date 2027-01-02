@@ -25,6 +25,7 @@ const RAW_PURGE = 'inbound.raw_message_purge_arm_failed';
 const CLICK_PURGE = 'inquiry.click_id_purge_arm_failed';
 const CHAT_CLICK_PURGE = 'conversation.click_id_purge_arm_failed'; // M16-06a
 const TAP_PURGE = 'inbound.whatsapp_tap_purge_arm_failed'; // M16-06a
+const AI_LOG_PURGE = 'conversation.ai_log_purge_arm_failed'; // M15-IX group C
 const CONNECTION_CLEANUP = 'ad_results.connection_cleanup_failed'; // M16 C0
 /** one code for each check of a clinic: a check added to the worker is added here */
 const CHECKS = [
@@ -32,6 +33,7 @@ const CHECKS = [
   CLICK_PURGE,
   CHAT_CLICK_PURGE,
   TAP_PURGE,
+  AI_LOG_PURGE,
   'inquiry.inactivity_arm_failed',
   'inquiry.tracking_setup_arm_failed', // M16-03a
   'inquiry.working_source_arm_failed', // M16-08c
@@ -147,7 +149,7 @@ it('each check runs at the start and an hour later, and goes on after an error: 
     expect(new Set(lines.filter((l) => l.tenant_id === broken).map((l) => l.error_code))).toEqual(
       new Set(['synthetic']),
     );
-    expect(failed(leaving)).toEqual([RAW_PURGE, CLICK_PURGE, CHAT_CLICK_PURGE, TAP_PURGE]);
+    expect(failed(leaving)).toEqual([RAW_PURGE, CLICK_PURGE, CHAT_CLICK_PURGE, TAP_PURGE, AI_LOG_PURGE]);
     expect(failed(fine)).toEqual([]);
     expect(await overdueOfFine()).toBe(1);
     // one more than the codes: the operator's list of overdue bundles, once a day

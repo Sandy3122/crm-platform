@@ -143,6 +143,27 @@ describe('what goes on the wire', () => {
       'template_status',
     ]);
   });
+  it('a plan that refuses template events still registers the webhook for messages and their statuses', async () => {
+    fake.planLocksTemplateEvents = true;
+    try {
+      const a = await client().registerWebhook({
+        callbackUrl: 'https://crm.example.invalid/w/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+        events: ['message_received', 'message_status', 'template_status'],
+      });
+      expect([...(fake.webhooks.get(a.providerWebhookId)?.events ?? [])].sort()).toEqual(
+        ['Message.Received', 'Message.WA.Status.Failed', 'Message.WA.Status.Received'].sort(),
+      );
+      // keys that are really refused stay refused: no second try without the template events helps them
+      await expect(
+        client().registerWebhook({
+          callbackUrl: 'https://crm.example.invalid/w/c',
+          events: ['template_status'],
+        }),
+      ).rejects.toMatchObject({ code: 'auth_failed' });
+    } finally {
+      fake.planLocksTemplateEvents = false;
+    }
+  });
 });
 
 describe('errors are classified by status code and never quote anything', () => {
@@ -441,6 +462,84 @@ describe('the health check is scoped to our channel and account', () => {
   });
 });
 
+describe('templates with named variables (M15-TPL-SEND, live failure of 2027-01-01)', () => {
+  // the owner's template as Gallabox lists it: the variable is NAMED ({{variable_1}}), not {{1}}
+  const BODY =
+    'Hi {{variable_1}}, Following your previous visit, this is a reminder for your recommended dental review.';
+
+  it('the template list keeps the body, the variable names in order, the header kind and the sample flag', async () => {
+    fake.addTemplate('routine_recall_for_check_up', 'en', 'UTILITY', 'approved', {
+      components: [
+        { type: 'BODY', text: BODY },
+        { type: 'FOOTER', text: 'Reply STOP to stop' },
+      ],
+      variables: ['variable_1'],
+    });
+    fake.addTemplate('promo_with_photo', 'en', 'MARKETING', 'approved', {
+      components: [
+        { type: 'HEADER', format: 'IMAGE' },
+        { type: 'BODY', text: 'Dear {{CustomerName}}, your {{InvoiceNumber}} is ready. {{CustomerName}}' },
+        { type: 'BUTTONS', buttons: [{ type: 'QUICK_REPLY', text: 'Yes' }] },
+      ],
+      isSystemTemplate: true,
+    });
+    fake.addTemplate('tracked_link', 'en', 'UTILITY', 'approved', {
+      components: [
+        { type: 'BODY', text: 'Your order' },
+        { type: 'BUTTONS', buttons: [{ type: 'URL', text: 'Track', url: 'https://example.invalid/{{1}}' }] },
+      ],
+    });
+    const list = await client().listTemplates();
+    const byName = new Map(list.map((x) => [x.name, x]));
+    expect(byName.get('routine_recall_for_check_up')?.shape).toEqual({
+      body: BODY,
+      variables: ['variable_1'],
+      header: 'none',
+      sample: false,
+      unsupported: null,
+    });
+    expect(byName.get('promo_with_photo')?.shape).toMatchObject({
+      variables: ['CustomerName', 'InvoiceNumber'],
+      header: 'image',
+      sample: true,
+      unsupported: 'media_header',
+    });
+    expect(byName.get('tracked_link')?.shape?.unsupported).toBe('buttons');
+  });
+
+  it('sends bodyValues keyed by the variable NAME, and refuses an empty value before any call', async () => {
+    fake.addTemplate('routine_recall_for_check_up', 'en', 'UTILITY', 'approved', {
+      components: [{ type: 'BODY', text: BODY }],
+    });
+    const ch = client();
+    const content = (bodyValues: Record<string, string>) =>
+      ({
+        attemptId: uuidv7(),
+        to: PHONE,
+        content: {
+          kind: 'template',
+          templateName: 'routine_recall_for_check_up',
+          language: 'en',
+          bodyValues,
+        },
+      }) as const;
+    await ch.send(content({ variable_1: 'Synthetic' }));
+    const posts = () =>
+      fake.requests.filter((r) => r.method === 'POST' && r.url === '/devapi/messages/whatsapp');
+    const sent = posts()[0]?.body as { whatsapp: { template: Record<string, unknown> } };
+    expect(sent.whatsapp.template).toEqual({
+      templateName: 'routine_recall_for_check_up',
+      bodyValues: { variable_1: 'Synthetic' },
+    });
+    const empties: Record<string, string>[] = [{ variable_1: '' }, { variable_1: '   ' }, { '': 'x' }];
+    for (const empty of empties) {
+      const e = await errorOf(ch.send(content(empty)));
+      expect(isMessagingError(e) && e.code).toBe('invalid_request');
+    }
+    expect(posts()).toHaveLength(1); // nothing of the refused sends reached Gallabox
+  });
+});
+
 describe('a client for a stored connection', () => {
   it('reads the key pair from the secret store on each call and works; a damaged secret is a refused call', async () => {
     const store = new InMemorySecretStore();
@@ -465,6 +564,49 @@ describe('a client for a stored connection', () => {
     );
     expect(((await errorOf(bad.send(text()))) as { code: string }).code).toBe('auth_failed');
     expect(((await bad.health()) as { ok: boolean }).ok).toBe(false);
+  });
+});
+
+describe('the Gallabox region (M15-S8)', () => {
+  it('a UAE pair sends x-region: AE on every call, the stored pair included; a default or older pair sends none', async () => {
+    const store = new InMemorySecretStore();
+    const target = { accountId: FAKE_ACCOUNT, channelId: FAKE_CHANNEL };
+    const uaeRef = await store.put(
+      SOME_TENANT,
+      'gallabox_keys',
+      JSON.stringify({ apiKey: FAKE_KEY, apiSecret: FAKE_SECRET, region: 'ae' }),
+    );
+    const uae = gallaboxChannelFromSecret(
+      store,
+      uaeRef,
+      target,
+      { clock, baseUrl: fake.baseUrl },
+      SOME_TENANT,
+    );
+    await uae.send(text());
+    await uae.health();
+    expect(fake.requests.length).toBeGreaterThan(1);
+    for (const r of fake.requests) expect(r.headers['x-region']).toBe('AE');
+
+    fake.requests.length = 0;
+    // a pair stored before the region existed reads as default
+    const oldRef = await store.put(
+      SOME_TENANT,
+      'gallabox_keys',
+      JSON.stringify({ apiKey: FAKE_KEY, apiSecret: FAKE_SECRET }),
+    );
+    await gallaboxChannelFromSecret(
+      store,
+      oldRef,
+      target,
+      { clock, baseUrl: fake.baseUrl },
+      SOME_TENANT,
+    ).send(text());
+    await client({
+      credentials: async () => ({ apiKey: FAKE_KEY, apiSecret: FAKE_SECRET, region: 'default' }),
+    }).health();
+    expect(fake.requests.length).toBeGreaterThan(1);
+    for (const r of fake.requests) expect(r.headers['x-region']).toBeUndefined();
   });
 });
 

@@ -24,6 +24,9 @@
   --color-focus: #6366f1;
   --color-success: #047857;
   --color-warning: #a44b08;
+  /* an internal note (M15-IX group B): its own colour, so it is never taken for a warning; always with the words and an icon */
+  --color-note: #b45309;
+  --color-note-surface: #fffbeb;
   --color-danger: #b91c1c;
   --color-on-danger: #ffffff;
   --color-info: #2563eb;
@@ -62,6 +65,10 @@
   --text-2xl: 22px;
   --text-3xl: 28px;
 
+  /* Page width: the readable width of a settings or integrations page, and the wider one for a page that is mostly a table */
+  --container-page: 72rem;
+  --container-page-wide: 96rem;
+
   /* Density: row / target height */
   --row-height: 44px;
 }
@@ -97,6 +104,8 @@
     --color-focus: #818cf8;
     --color-success: #34d399;
     --color-warning: #fbbf24;
+    --color-note: #fbbf24;
+    --color-note-surface: #1c1708;
     --color-danger: #f87171;
     --color-on-danger: #000000;
     --color-info: #60a5fa;
@@ -127,6 +136,8 @@
   --color-focus: #818cf8;
   --color-success: #34d399;
   --color-warning: #fbbf24;
+  --color-note: #fbbf24;
+  --color-note-surface: #1c1708;
   --color-danger: #f87171;
   --color-on-danger: #000000;
   --color-info: #60a5fa;

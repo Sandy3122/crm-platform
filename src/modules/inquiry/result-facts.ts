@@ -10,7 +10,8 @@ import { isUuid } from '../../platform/ids.ts';
 
 /** One move into a stage. The first stage of the lead counts as entered when the lead was made (`origin: 'created'`). */
 export interface InquiryStageEntry {
-  toStageId: string;
+  /** null: a stage deleted since (PADR-107); it matches no rule */
+  toStageId: string | null;
   /** the category of the stage it went to */
   outcome: InquiryOutcome;
   origin: FeedOrigin | 'created';
@@ -134,12 +135,15 @@ export async function inquiryResultFacts(
         origin: 'created',
         changedAt: new Date(lead.created_at),
       },
-      ...moves.map((m) => ({
-        toStageId: m.to_stage_id,
-        outcome: m.outcome,
-        origin: m.origin,
-        changedAt: new Date(m.changed_at),
-      })),
+      // the moves of a settings delete (origin `settings_move`) are no stage transition: never a result to send
+      ...moves
+        .filter((m) => m.origin !== 'settings_move')
+        .map((m) => ({
+          toStageId: m.to_stage_id,
+          outcome: m.outcome,
+          origin: m.origin,
+          changedAt: new Date(m.changed_at),
+        })),
     ],
     links: links.map((l) => ({ attendeeId: l.booking_attendee_id, linkedAt: new Date(l.linked_at) })),
   };

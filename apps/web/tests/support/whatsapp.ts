@@ -184,6 +184,8 @@ export async function mockWhatsApp(page: Page, w: World, extra: Record<string, A
   const read = (part: keyof World['readRefuse'], answer: Answer): Answer => (route) => (w.readRefuse[part] ? w.readRefuse[part](route) : answer(route));
 
   const handlers: Record<string, Answer> = {
+    // the switch for leads from new chats (M15-S7-5): on, the default; a spec answers otherwise through `extra`
+    '/v1/integrations/whatsapp/chat-leads': json({ make_leads: true }),
     '/v1/integrations/whatsapp/connections': (route) =>
       route.request().method() === 'GET'
         ? read('connections', json({ data: w.conns.filter((c) => c.status !== 'removed').map(summary) }))(route)

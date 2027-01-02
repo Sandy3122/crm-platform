@@ -48,6 +48,7 @@ export const LEFT_OUT_TAGS = [
   'Workflows',
   'Notification types',
   'Tracking',
+  'AI assistant', // M15-IX group C: the business's AI keys and settings; staff sessions only
 ];
 /** One route of a tag that is otherwise left out, shown under a name of its own. */
 const MOVED: Record<string, string> = { 'POST /v1/form-submissions': 'Form entries' };
@@ -62,6 +63,20 @@ export const LEFT_OUT = [
   'GET /v1/reports/portfolio',
   'GET /v1/reports/revenue-by-source',
   'GET /v1/reports/lifetime-value',
+  // M15-IX group B: a staff member's own notes, mention marks and uploads (the author is a person: a client gets 403)
+  'POST /v1/conversations/{id}/notes',
+  'PUT /v1/conversations/{id}/notes/{note_id}',
+  'DELETE /v1/conversations/{id}/notes/{note_id}',
+  'POST /v1/conversations/{id}/mentions/read',
+  'POST /v1/conversations/{id}/attachments',
+  // M15-IX: the link the messaging provider fetches a staff file through; nothing a partner calls
+  'GET /v1/media-links/{token}',
+  'PUT /v1/conversations/{id}/pin', // a person's own pin: a service client has none (M15-IX)
+  'DELETE /v1/conversations/{id}/pin',
+  // M15-IX group C: AI help for a staff member in the inbox (a client gets 403)
+  'POST /v1/conversations/{id}/ai/summary',
+  'POST /v1/conversations/{id}/ai/reply-draft',
+  'POST /v1/conversations/{id}/ai/assist',
 ];
 /** Shown and marked: only a signed-in staff member can call them. */
 export const isStaffRoute = (name: string): boolean => /^[A-Z]+ \/v1\/service-clients(\/|$)/.test(name);

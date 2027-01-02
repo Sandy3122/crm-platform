@@ -16,7 +16,9 @@ import {
   registerContactKinds,
 } from '../modules/contact/index.ts';
 import {
+  autoAssignAlert,
   chatClickIdPurgeAlert,
+  ensureAiLogPurge,
   ensureChatClickIdPurge,
   registerConversationKinds,
 } from '../modules/conversation/index.ts';
@@ -37,6 +39,7 @@ import {
   registerTaskAutomation,
   registerTaskKinds,
 } from '../modules/task/index.ts';
+import { createAiService } from '../platform/ai/index.ts';
 import { assertActionPools } from '../platform/automation/registry.ts';
 import { ensureUsageDailyNotice } from '../platform/automation/usage-notice.ts';
 import { ensureBillingRenewalSweep, listDecisionDue } from '../platform/billing/index.ts';
@@ -45,7 +48,7 @@ import { systemClock } from '../platform/clock/index.ts';
 import type { Config } from '../platform/config/index.ts';
 import { assertWorkerProductionConfig, loadConfig } from '../platform/config/index.ts';
 import { Database } from '../platform/db/index.ts';
-import { createWebhookEgress } from '../platform/egress/index.ts';
+import { createMediaDownloader, createWebhookEgress } from '../platform/egress/index.ts';
 import { ensureExportFilesExpiry } from '../platform/export/index.ts';
 import { ensureFeedPurge, feedPurgeAlert, registerFeedPurge } from '../platform/feed/index.ts';
 import { fieldIndexBackfillAlert } from '../platform/fields/backfill.ts';
@@ -88,6 +91,7 @@ import {
   assertMessagingKindsRegistered,
   createSilenceAlert,
   ensureMessagingChecks,
+  mediaLinkKey,
   registerMessagingKinds,
 } from '../platform/messaging/index.ts';
 import { armNoticeMails, registerNoticeMail } from '../platform/notices/index.ts';
@@ -99,6 +103,7 @@ import type { Runtime } from '../platform/runtime/index.ts';
 import { buildRuntime, startWorkers } from '../platform/runtime/index.ts';
 import type { SecretStore } from '../platform/secrets/index.ts';
 import { ensureSecretOrphanSweep, secretOrphansKind } from '../platform/secrets/orphans.ts';
+import { uniteHostResolver } from '../platform/settings/index.ts';
 import { offboardingTenantIds, runnableTenantIds } from '../platform/tenancy/index.ts';
 import { createUniteAlerts, ensureUniteWatches, quietWithoutWatch } from '../platform/unite/index.ts';
 import {
@@ -165,8 +170,16 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
   const log = rootLogger.with({ tenantId: 'platform', correlationId: 'worker-process' });
   const secrets = d.secrets;
   const runtime = buildRuntime(clock);
+  // M15-IX group C (PADR-110): the one AI gateway of this process (the business's keys, settings and the operator's switches)
+  const ai = createAiService({ db, clock, secrets, logger: rootLogger });
   // the inbox processor's identity port: the contact and conversation modules, joined here (the API sets the same one)
-  runtime.inbound.port = createInboundIdentity({ clock, bus: runtime.bus, reporting: runtime.reporting });
+  // M15-S7: a new chat makes a lead through the same lead intake (late-bound: the lead wiring is set below)
+  runtime.inbound.port = createInboundIdentity({
+    clock,
+    bus: runtime.bus,
+    reporting: runtime.reporting,
+    intake: () => runtime.inbound.leads?.intake,
+  });
   // confirm by reply (M6-13): the send path's recipient match and the Task the staff side needs
   runtime.inbound.bookingReply = createBookingReplyWiring({
     clock,
@@ -273,11 +286,22 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
   registerConversationKinds(runtime.registry, {
     clock,
     clickIdAlert: chatClickIdPurgeAlert(rootLogger, new MetricsRegistry()),
+    // M15-S111: incoming WhatsApp photos, voice notes and files are saved through the one files helper
+    media: { files: filesFromConfig(config), download: createMediaDownloader() },
+    // M15-IX: the automatic sharing of new chats asks the one permission point who may see a Location
+    permissions: buildPermissionCatalogue(),
+    autoAssignAlert: autoAssignAlert(rootLogger, new MetricsRegistry()),
+    // M15-IX group C: the AI's automatic reply, through the one AI gateway and the ONE send path (set below)
+    ai: () => ai,
+    sendPath: () => runtime.messaging.send,
+    logger: rootLogger,
   });
   // M12-21: a message sent before its sender was erased and handled afterwards is blanked, never processed
   // without the key: one that may be from before an erasure waits (M12-02f)
   const erasureRoot = config.retention.fingerprintRootKey;
   runtime.inbound.erasedAt = senderErasedAt(erasureRoot ? fingerprintKeys(erasureRoot) : undefined);
+  // M15-S7: a website's own visitor id in a message is matched by its keyed fingerprint; without the key, never
+  runtime.inbound.siteVisitKeys = erasureRoot ? fingerprintKeys(erasureRoot) : undefined;
   // never in production: the worker does not start there without the key (assertWorkerProductionConfig, M12-20-F2)
   if (!erasureRoot) log.warn('inbound.erasure_check_disabled', { reason_code: 'fingerprint_key_missing' });
   // M12-10: feed entries older than 30 days are deleted; a client still behind them gets 410 and reads in full
@@ -381,12 +405,17 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
   // the one outbound send path (M4-07): the API registers the same kind and ports; the worker makes the provider call
   const sendRecipient = sendRecipientKey(config.retention.fingerprintRootKey);
   registerSendPath(runtime, {
+    db,
     clock,
     logger: rootLogger,
     metrics: new MetricsRegistry(),
     ...(secrets ? { secrets } : {}),
     ...(sendRecipient ? { recipientKey: sendRecipient } : {}),
     ...(d.gallaboxBaseUrl ? { gallaboxBaseUrl: d.gallaboxBaseUrl } : {}),
+    // M15-IX group B (PADR-111): a staff file is sent as a short-lived link on this public address
+    ...(config.http.publicBaseUrl ? { publicBaseUrl: config.http.publicBaseUrl } : {}),
+    // its links are tagged with the key the API's media link route checks (both from the files encryption key)
+    ...(config.files ? { mediaLinkKey: mediaLinkKey(config.files.encryptionKey) } : {}),
   });
   // the connection checks (M4-06): template sync, health, reconcile and the webhook rotation, with real alerts (the API
   // registers the same kinds); the rotation builds the webhook address from the public base URL
@@ -419,7 +448,14 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
     clock,
     bus: runtime.bus,
     secrets,
-    hosts: config.unite,
+    // M15-S2: the hosts are read live (console -> server -> built in), so a change in the operator console reaches the
+    // polls within the cache window, without a restart
+    hosts: uniteHostResolver({
+      db,
+      clock,
+      server: config.unite,
+      onReadError: (code) => log.warn('unite.hosts_read_failed', { error_code: code }),
+    }),
     followBooking: runtime.workflow.followBooking,
     remindNew: remindNew({ clock, registry: runtime.registry, handOn: runtime.workflow.handOn }),
     // an erased person is not brought back by an unmatched appointment (PADR-042); no root key: it is held
@@ -540,6 +576,8 @@ async function armChatClickDeletions(
   const arms = [
     ['conversation.click_id_purge_arm_failed', ensureChatClickIdPurge],
     ['inbound.whatsapp_tap_purge_arm_failed', ensureWhatsAppTapPurge],
+    // M15-IX group C: the AI log past its 13 months
+    ['conversation.ai_log_purge_arm_failed', ensureAiLogPurge],
   ] as const;
   for (const [event, ensure] of arms)
     try {

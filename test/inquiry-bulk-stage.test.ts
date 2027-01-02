@@ -488,8 +488,8 @@ describe('the contract', () => {
     }
   });
 
-  it('no new Problem code: the suite still pins 67 (a 68th trips the oasdiff gate in GitHub CI and needs the owner)', () => {
-    expect(Object.keys(PROBLEMS)).toHaveLength(67); // M17-12/14 payment_refused; M17-16/17 operator_read_only; M10-02 added operator_access_not_open and operator_access_conflict; M10-04 second_factor_required; M10-05 invalid_client, key_overlap_active, invalid_jwk; M11-09 tenant_maintenance
+  it('the Problem codes: the suite pins 72 (a 73rd trips the oasdiff gate in GitHub CI and needs the owner); the five of PADR-107 are in the service and the contract', () => {
+    expect(Object.keys(PROBLEMS)).toHaveLength(72); // M15-DEL1 in_use, target_invalid, last_location, built_in, too_many_to_move; M17-12/14 payment_refused; M17-16/17 operator_read_only; M10-02 added operator_access_not_open and operator_access_conflict; M10-04 second_factor_required; M10-05 invalid_client, key_overlap_active, invalid_jwk; M11-09 tenant_maintenance
     for (const code of [
       'forbidden',
       'not_found',
@@ -502,6 +502,27 @@ describe('the contract', () => {
       'lost_reason_not_allowed',
     ] as const)
       expect(PROBLEMS[code], code).toBeDefined();
+    // PADR-107 (M15-DEL1): five codes, each with the status the contract promises; the contract lists every code the
+    // service can answer with, no more and no fewer (a code only in one of the two is a gap)
+    const published = (
+      spec.components.schemas.Problem as unknown as {
+        properties: { code: { 'x-extensible-enum': string[] } };
+      }
+    ).properties.code['x-extensible-enum'];
+    expect([...published].sort()).toEqual(Object.keys(PROBLEMS).sort());
+    const added = {
+      in_use: 409,
+      target_invalid: 422,
+      last_location: 409,
+      built_in: 409,
+      too_many_to_move: 409,
+    } as const;
+    for (const [code, status] of Object.entries(added)) {
+      expect(PROBLEMS[code as keyof typeof added]?.status, code).toBe(status);
+      expect(published, code).toContain(code);
+    }
+    // the check can fail: a code the service has and the contract lacks would show here
+    expect(published).not.toContain('not_a_problem_code');
   });
 
   it('answers match the contract: preview 201, apply 202, job 200, items 200, and every refusal is a Problem', async () => {
@@ -1388,9 +1409,24 @@ describe('inquiry.bulk_job and inquiry.bulk_job_item grants and constraints', ()
     expect(await pgCode(insertJob(uuidv7(), 'done', 3, -1))).toBe('23514');
     // grants
     expect(await pgCode(q(w, sql`update inquiry.bulk_job set planned = 9 where id = ${id}`))).toBe('42501');
-    expect(await pgCode(q(w, sql`update inquiry.bulk_job set stage_id = ${stage} where id = ${id}`))).toBe(
+    expect(
+      await pgCode(q(w, sql`update inquiry.bulk_job set started_by = ${w.admin} where id = ${id}`)),
+    ).toBe('42501');
+    expect(await pgCode(q(w, sql`update inquiry.bulk_job set started_at = ${now} where id = ${id}`))).toBe(
       '42501',
     );
+    // PADR-107: the stage and lost-reason columns are granted so a settings delete can leave the name and clear the id
+    // (nothing else on the job); a job must keep either the id or the name
+    expect(
+      await pgCode(
+        q(w, sql`update inquiry.bulk_job set stage_id = null, stage_label = null where id = ${id}`),
+      ),
+    ).toBe('23514');
+    expect(
+      await pgCode(
+        q(w, sql`update inquiry.bulk_job set stage_id = null, stage_label = 'Contacted' where id = ${id}`),
+      ),
+    ).toBe('ok');
     expect(
       await pgCode(
         q(

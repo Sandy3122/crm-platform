@@ -171,6 +171,11 @@ const NOT_EXPORTED: Record<string, () => string> = {
   lead_click_marks: () => t('ops.gap.leadClickMarks', 'Which kinds of ad click id each lead had'),
   task_automation: () => t('ops.gap.taskAutomation', 'Which automation an admin task is about'),
   campaign_costs: () => t('ops.gap.campaignCosts', 'What each ad campaign cost per month'),
+  whatsapp_tracking: () =>
+    t(
+      'ops.gap.whatsappTracking',
+      'WhatsApp tracking settings of websites, and the visitor ids chats and leads matched',
+    ),
 };
 
 /** What a not-exported code means, in words (the code itself when it is a new one). */

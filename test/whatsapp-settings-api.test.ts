@@ -29,7 +29,7 @@ import { PROBLEMS } from '../src/platform/http/problems.ts';
 import type { ApiServer } from '../src/platform/http/server.ts';
 import { addStaffMember, type IdentityKeys } from '../src/platform/identity/index.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
-import { registerTemplate } from '../src/platform/inbound/index.ts';
+import { connectRoute, createWhatsAppConnection, registerTemplate } from '../src/platform/inbound/index.ts';
 import { createLogger } from '../src/platform/log/index.ts';
 import { gallaboxStoredDisplayPhone } from '../src/platform/messaging/gallabox.ts';
 import {
@@ -321,10 +321,11 @@ describe('connect (asynchronous)', () => {
     expect(rows.every((r) => r.secret_ref === null)).toBe(true);
   });
 
-  it('keys that work but do not own the channel are refused before any claim: failed keys_refused, secret removed', async () => {
+  // M15-S5: keys that work but only see another channel's templates answer not_found (the channel is not this account's)
+  it('keys that work but do not own the channel are refused before any claim: failed not_found, secret removed', async () => {
     const before = secrets.live.size;
     const done = await connect(admin, { channel_id: 'chan-not-owned-9' });
-    expect(done).toMatchObject({ status: 'failed', error_code: 'keys_refused', connection_id: null });
+    expect(done).toMatchObject({ status: 'failed', error_code: 'not_found', connection_id: null });
     expect(secrets.live.size).toBe(before);
     const conns = await t.db.withTenant(A.tenantId, (tx) =>
       tx.db.selectFrom('inbound.whatsapp_connection').select('provider_channel_id').execute(),
@@ -460,6 +461,33 @@ describe('pause, resume, rotate, remove', () => {
 
   it('a viewer cannot pause (403)', async () => {
     problem(await post(viewer, `${BASE}/connections/${connA}/pause`), 'forbidden');
+  });
+
+  it('M15-S8: the Gallabox region is saved and read back, and the next Gallabox call carries x-region: AE', async () => {
+    const patch = (cookie: string, id: string, body: unknown) =>
+      call(api, 'PATCH', cookie, `${BASE}/connections/${id}`, body);
+    expect(ok(await get(viewer, `${BASE}/connections/${connA}`), 200).region).toBe('default');
+    // another tenant's connection answers 404 as an unknown one, and nothing changes for A
+    expect(stable(await patch(adminB, connA, { region: 'ae' }))).toEqual(
+      stable(await patch(adminB, uuidv7(), { region: 'ae' })),
+    );
+    problem(await patch(adminB, connA, { region: 'ae' }), 'not_found');
+    problem(await patch(viewer, connA, { region: 'ae' }), 'forbidden');
+    expect(ok(await get(admin, `${BASE}/connections/${connA}`), 200).region).toBe('default');
+
+    const saved = ok(await patch(admin, connA, { region: 'ae' }), 200);
+    validate('WhatsAppConnection', saved);
+    expect(saved).toMatchObject({ id: connA, region: 'ae' });
+    expect(ok(await get(viewer, `${BASE}/connections`), 200).data[0].region).toBe('ae');
+    validate('WhatsAppConnectionDetail', ok(await get(viewer, `${BASE}/connections/${connA}`), 200));
+    const from = fake.requests.length;
+    expect(await run('rotate-token')).toMatchObject({ kind: 'rotate', status: 'done' });
+    const calls = fake.requests.slice(from);
+    expect(calls.length).toBeGreaterThan(0);
+    for (const r of calls) expect(r.headers['x-region']).toBe('AE');
+    // the key pair is never in the answer; back to the standard servers for the tests below
+    expect(JSON.stringify(saved)).not.toContain(FAKE_KEY);
+    expect(ok(await patch(admin, connA, { region: 'default' }), 200).region).toBe('default');
   });
 });
 
@@ -621,17 +649,107 @@ describe('templates: effective category, why blocked, waiting sends; staff set t
     });
   });
 
-  it('a template that is not waiting for its category is refused (staff never relabel a categorized template)', async () => {
+  it("M15-TPL-E: staff change the category of a settled template at any time; Meta's MARKETING still wins", async () => {
     const list = ok(await get(admin, `${BASE}/connections/${connA}/templates`), 200);
-    const known = list.data.find((x: Json) => x.name === 'visit_followup');
-    refused(
+    const known = list.data.find((x: Json) => x.name === 'visit_followup'); // APPROVED, MARKETING at Meta, not waiting
+    expect(known).toMatchObject({ awaiting_platform_category: false, platform_category: 'transactional' });
+    const toMarketing = ok(
       await post(admin, `${BASE}/templates/${known.id}/platform-category`, {
         platform_category: 'marketing',
       }),
-      'not_awaiting_category',
+      200,
+    );
+    validate('WhatsAppTemplate', toMarketing);
+    expect(toMarketing).toMatchObject({
+      platform_category: 'marketing',
+      effective_category: 'marketing',
+      sendable: true,
+      blocked_reason: null,
+    });
+    // back to transactional: the effective category stays Meta's stricter one, so it is held, never sent as transactional
+    const back = ok(
+      await post(admin, `${BASE}/templates/${known.id}/platform-category`, {
+        platform_category: 'transactional',
+      }),
+      200,
+    );
+    expect(back).toMatchObject({
+      platform_category: 'transactional',
+      provider_category: 'MARKETING',
+      effective_category: 'marketing',
+      sendable: false,
+      blocked_reason: 'recategorized_to_marketing',
+    });
+    const audited = await t.db.withTenant(A.tenantId, (tx) =>
+      tx.db
+        .selectFrom('platform.audit_log')
+        .select(['action'])
+        .where('entity_id', '=', known.id)
+        .where('action', '=', 'integration.whatsapp.template_category_set')
+        .execute(),
+    );
+    expect(audited).toHaveLength(2);
+  });
+
+  it('M15-TPL-E: on a settled template, a caller without integrations.manage is refused and another business gets 404', async () => {
+    const list = ok(await get(admin, `${BASE}/connections/${connA}/templates`), 200);
+    const known = list.data.find((x: Json) => x.name === 'visit_reminder'); // UTILITY, transactional, not waiting
+    problem(
+      await post(viewer, `${BASE}/templates/${known.id}/platform-category`, {
+        platform_category: 'marketing',
+      }),
+      'forbidden',
+    );
+    problem(
+      await post(adminB, `${BASE}/templates/${known.id}/platform-category`, {
+        platform_category: 'marketing',
+      }),
+      'not_found',
     );
     const after = ok(await get(admin, `${BASE}/connections/${connA}/templates`), 200);
-    expect(after.data.find((x: Json) => x.id === known.id).platform_category).toBe('transactional');
+    expect(after.data.find((x: Json) => x.id === known.id)).toMatchObject({
+      platform_category: 'transactional',
+      effective_category: 'transactional',
+    });
+    // the negative control: tenant B has its own connection and template, and may change it (so 404 above is not "B sees nothing")
+    const conn = await t.db.withConnector(B.tenantId, async (tx) =>
+      createWhatsAppConnection(tx, {
+        routeId: await connectRoute(tx, 'gallabox', 'digest-tpl-e-b'),
+        phoneNumberId: 'pn_tpl_e_b',
+        displayPhone: '+971500000077',
+        wabaId: 'waba_tpl_e_b',
+      }),
+    );
+    const id = await t.db.withTenant(B.tenantId, (tx) =>
+      registerTemplate(
+        tx,
+        {
+          connection_id: conn,
+          template_name: 'b_visit_notice',
+          language: 'en',
+          meta_category: 'UTILITY',
+          meta_status: 'APPROVED',
+          platform_category: 'transactional',
+        },
+        clock,
+      ),
+    );
+    const own = { id };
+    expect(
+      ok(
+        await post(adminB, `${BASE}/templates/${own.id}/platform-category`, {
+          platform_category: 'marketing',
+        }),
+        200,
+      ),
+    ).toMatchObject({ platform_category: 'marketing', effective_category: 'marketing' });
+    // and A cannot touch B's
+    problem(
+      await post(admin, `${BASE}/templates/${own.id}/platform-category`, {
+        platform_category: 'transactional',
+      }),
+      'not_found',
+    );
   });
 
   it('setting the platform category clears awaiting_platform_category (the next sync writes the real status)', async () => {
@@ -791,52 +909,42 @@ describe('review: contact-time windows never overlap', () => {
 });
 
 describe('review: the platform category of a waiting template, set by two staff at once', () => {
-  it('exactly one of two simultaneous posts wins; the other is refused not_awaiting_category', async () => {
-    const id = await t.db.withTenant(A.tenantId, (tx) =>
-      registerTemplate(
-        tx,
-        {
-          connection_id: connA,
-          template_name: 'race_template',
-          language: 'en',
-          meta_category: 'MARKETING',
-          meta_status: 'DISABLED',
-          platform_category: 'marketing',
-          awaiting_platform_category: true,
-        },
-        clock,
-      ),
-    );
+  it('M15-TPL-E: two simultaneous posts both apply, one after the other (the row is locked); the flag is cleared', async () => {
     for (let round = 0; round < 3; round++) {
-      const tid =
-        round === 0
-          ? id
-          : await t.db.withTenant(A.tenantId, (tx) =>
-              registerTemplate(
-                tx,
-                {
-                  connection_id: connA,
-                  template_name: `race_template_${round}`,
-                  language: 'en',
-                  meta_category: 'MARKETING',
-                  meta_status: 'DISABLED',
-                  platform_category: 'marketing',
-                  awaiting_platform_category: true,
-                },
-                clock,
-              ),
-            );
+      const tid = await t.db.withTenant(A.tenantId, (tx) =>
+        registerTemplate(
+          tx,
+          {
+            connection_id: connA,
+            template_name: `race_template_${round}`,
+            language: 'en',
+            meta_category: 'MARKETING',
+            meta_status: 'DISABLED',
+            platform_category: 'marketing',
+            awaiting_platform_category: true,
+          },
+          clock,
+        ),
+      );
       const [x, y] = await Promise.all([
         post(admin, `${BASE}/templates/${tid}/platform-category`, { platform_category: 'transactional' }),
         post(admin, `${BASE}/templates/${tid}/platform-category`, { platform_category: 'marketing' }),
       ]);
-      const statuses = [x.status, y.status].sort();
-      expect(statuses, `${x.body} ${y.body}`).toEqual([200, 400]);
-      refused(x.status === 400 ? x : y, 'not_awaiting_category');
+      expect([x.status, y.status], `${x.body} ${y.body}`).toEqual([200, 200]);
+      const row = await t.db.withTenant(A.tenantId, (tx) =>
+        tx.db
+          .selectFrom('inbound.whatsapp_template')
+          .select(['awaiting_platform_category', 'platform_category', 'effective_category'])
+          .where('id', '=', tid)
+          .executeTakeFirstOrThrow(),
+      );
+      expect(row.awaiting_platform_category).toBe(false);
+      expect(['transactional', 'marketing']).toContain(row.platform_category);
+      expect(row.effective_category).toBe('marketing'); // Meta's MARKETING wins either way
     }
   });
 
-  it('the database refuses a direct relabel of a categorized template, and setting the flag back', async () => {
+  it('M15-TPL-E: the database lets the app relabel a categorized template (the stricter category still wins) and refuses setting the flag back', async () => {
     const id = await t.db.withTenant(A.tenantId, (tx) =>
       registerTemplate(
         tx,
@@ -851,15 +959,15 @@ describe('review: the platform category of a waiting template, set by two staff 
         clock,
       ),
     );
-    await expect(
-      t.db.withTenant(A.tenantId, (tx) =>
-        tx.db
-          .updateTable('inbound.whatsapp_template')
-          .set({ platform_category: 'transactional' })
-          .where('id', '=', id)
-          .execute(),
-      ),
-    ).rejects.toMatchObject({ code: '23514' });
+    const relabelled = await t.db.withTenant(A.tenantId, (tx) =>
+      tx.db
+        .updateTable('inbound.whatsapp_template')
+        .set({ platform_category: 'transactional' })
+        .where('id', '=', id)
+        .returning(['platform_category', 'effective_category'])
+        .executeTakeFirstOrThrow(),
+    );
+    expect(relabelled).toEqual({ platform_category: 'transactional', effective_category: 'transactional' });
     await expect(
       t.db.withTenant(A.tenantId, (tx) =>
         tx.db

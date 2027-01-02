@@ -177,6 +177,31 @@ it('every write route of the API refuses a look session and a support session (4
   expect((await call(look, 'POST', '/v1/search/held')).status).toBe(403);
 });
 
+it('M15-IX group C: a look and a support session get none of the AI set-up and none of the inbox AI actions (403)', async () => {
+  const chat = fill('/v1/conversations/{id}/messages'.replace(/\{(\w+)\}/g, ':$1'), true).split(
+    '/',
+  )[3] as string;
+  for (const [name, cookie] of [
+    ['look', look],
+    ['support', support],
+  ] as const) {
+    for (const path of ['/v1/ai/settings', '/v1/ai/keys/openai/models']) {
+      const res = await call(cookie, 'GET', path);
+      expect(res.status, `${name} ${path}`).toBe(403);
+      await res.arrayBuffer();
+    }
+    for (const job of ['summary', 'reply-draft', 'assist']) {
+      const res = await call(cookie, 'POST', `/v1/conversations/${chat}/ai/${job}`);
+      expect(res.status, `${name} ${job}`).toBe(403);
+      expect(((await res.json()) as { code?: string }).code, `${name} ${job}`).toBe('operator_read_only');
+    }
+  }
+  const asked = await w.root.query('select count(*)::int as n from ai.reply_log where tenant_id = $1', [
+    w.A.tenantId,
+  ]);
+  expect(asked.rows[0].n).toBe(0);
+});
+
 it('05f section 53: a look reads customers and messages; a support view keeps the support template (403)', async () => {
   for (const api of ['/v1/contacts', '/v1/conversations/{id}/messages']) {
     const path = fill(api.replace(/\{(\w+)\}/g, ':$1'), true);

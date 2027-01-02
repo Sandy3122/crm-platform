@@ -27,6 +27,7 @@ import {
   removeContactTag,
   type TagCtx,
   type TagDefinitionRecord,
+  tagContactCounts,
   tagsOfContact,
   updateTagDefinition,
 } from './tags.ts';
@@ -39,6 +40,8 @@ const definitionSchema = {
     code: { type: 'string' },
     label: { type: 'string' },
     retired: { type: 'boolean' },
+    // the tags screen (PADR-107 point 8): how many Contacts carry it, only when asked for with `include_counts`
+    contact_count: { type: 'integer' },
   },
 } as const;
 
@@ -126,14 +129,17 @@ export function registerContactTagRoutes(app: FastifyInstance, pipeline: Pipelin
 
   // The tenant's list of tags -------------------------------------------------------------------------------------
 
-  app.get<{ Querystring: { include_retired?: boolean } }>(
+  app.get<{ Querystring: { include_retired?: boolean; include_counts?: boolean } }>(
     '/v1/contact-tags',
     {
       schema: {
         querystring: {
           type: 'object',
           additionalProperties: false,
-          properties: { include_retired: { type: 'boolean', default: false } },
+          properties: {
+            include_retired: { type: 'boolean', default: false },
+            include_counts: { type: 'boolean', default: false },
+          },
         },
         response: { 200: definitionsSchema },
       },
@@ -145,7 +151,11 @@ export function registerContactTagRoutes(app: FastifyInstance, pipeline: Pipelin
         const defs = await listTagDefinitions(p.tx, {
           includeRetired: req.query.include_retired === true,
         });
-        return { data: defs.map(presentDefinition) };
+        if (req.query.include_counts !== true) return { data: defs.map(presentDefinition) };
+        // the counts are tenant-wide (the tags screen of whoever manages the tags), never for a reader
+        await p.access.require('contacts.manage');
+        const counts = await tagContactCounts(p.tx);
+        return { data: defs.map((d) => ({ ...presentDefinition(d), contact_count: counts.get(d.id) ?? 0 })) };
       });
       return reply.header('cache-control', 'no-store').send(body);
     },

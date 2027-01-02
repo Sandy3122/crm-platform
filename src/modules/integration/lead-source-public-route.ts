@@ -35,6 +35,7 @@ import type { Database } from '../../platform/db/index.ts';
 import { GateBusy } from '../../platform/http/concurrency-gate.ts';
 import { PROBLEM_CONTENT_TYPE, ProblemError } from '../../platform/http/problems.ts';
 import type { RateLimiter } from '../../platform/http/rate-limit.ts';
+import type { IntakeCounter } from '../../platform/inbound/intake-count.ts';
 import { acceptLeadSourceDelivery, readDelivery } from '../../platform/inbound/lead-source-accept.ts';
 import { LeadSourceDoor, LookupsUsedUp } from '../../platform/inbound/lead-source-door.ts';
 import {
@@ -77,6 +78,8 @@ export interface PublicLeadSourceDeps {
   metrics: MetricsRegistry;
   /** the secret store (absent: no secret can be checked, so a delivery to a source is 503) */
   secrets: SecretStore | undefined;
+  /** M15-L2: the lead log's counts of refused deliveries (absent: none are counted) */
+  intake?: IntakeCounter | undefined;
 }
 
 interface Resolved {
@@ -117,14 +120,17 @@ export function registerPublicLeadSourceRoutes(app: FastifyInstance, deps: Publi
   // what became of deliveries, by a fixed code (never an id of a source: its count is the source's own business)
   const outcomes = metrics.counter('lead_source_deliveries_total', ['outcome']);
 
-  const mark = (tenantId: string, sourceId: string, code: LeadSourceRefusalCode) =>
-    door.mark(tenantId, sourceId, code, clock.now()).catch(() =>
+  const mark = (tenantId: string, sourceId: string, code: LeadSourceRefusalCode) => {
+    // M15-L2: every refusal is counted for the lead log (in memory, written every 30 seconds)
+    deps.intake?.add(tenantId, 'lead_source', sourceId, code);
+    return door.mark(tenantId, sourceId, code, clock.now()).catch(() =>
       log.warn('inbound.lead_source_mark_failed', {
         ref_type: 'lead_source',
         ref_id: sourceId,
         reason_code: code,
       }),
     );
+  };
 
   /** The one refusal of a request that did not prove itself: 401, or 429 once unproven traffic used up its limits. */
   const unproven = (req: FastifyRequest): never => {

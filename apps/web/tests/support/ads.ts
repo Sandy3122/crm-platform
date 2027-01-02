@@ -29,6 +29,9 @@ export function website(n: number, over: Partial<S['TrackingWebsite']> = {}): S[
     version: 1,
     created_at: '2030-02-01T08:00:00.000Z',
     updated_at: '2030-03-01T08:00:00.000Z',
+    whatsapp: { mode: 'marked', numbers: [], site_id: null },
+    last_whatsapp_click_at: null,
+    last_whatsapp_match_at: null,
     ...over,
   };
 }

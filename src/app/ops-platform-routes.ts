@@ -10,8 +10,17 @@
 // import.
 import type { FastifyRequest } from 'fastify';
 import { AD_RESULT_STOP_REASONS, type AdResultStopReason } from '../modules/adresult/index.ts';
+import {
+  AI_AUTO_REPLY_PER_MINUTE_SETTING,
+  AI_PLATFORM_SETTING,
+  AI_PROVIDERS,
+  type AiPlatformSwitches,
+  type AiPlatformSwitchName,
+  DEFAULT_AI_AUTO_REPLY_PER_MINUTE,
+  setAiPlatformSwitch,
+} from '../platform/ai/index.ts';
 import type { Config } from '../platform/config/index.ts';
-import type { Database } from '../platform/db/index.ts';
+import type { Database, PlatformTx } from '../platform/db/index.ts';
 import { OpsProblem, type OpsRoutes } from '../platform/http/ops/router.ts';
 import { ProblemError } from '../platform/http/problems.ts';
 import { isUuid, uuidv7 } from '../platform/ids.ts';
@@ -31,13 +40,25 @@ import { clearIpAllowlistAsOperator } from '../platform/security/index.ts';
 import { checkClientKey, InvalidJwkError } from '../platform/security/jwt.ts';
 import {
   checkPlatformKeyValue,
+  DEFAULT_INBOX_SEARCH_MIN_CHARS,
+  DEFAULT_INBOX_SEARCH_WINDOW_DAYS,
+  DEFAULT_MEDIA_LINK_FETCHES,
+  DEFAULT_MEDIA_LINK_MINUTES,
   DEFAULT_SIGNUP_DAILY_CAP,
+  inboxSearchLimits,
   isPlatformKeyName,
+  PLATFORM_SETTINGS,
   type PlatformKeyName,
   platformKeyStates,
   readPlatformSetting,
   savePlatformKey,
   setPlatformSetting,
+  setUniteHost,
+  UNITE_ENVIRONMENTS,
+  type UniteEnvironment,
+  UniteHostRefused,
+  type UniteHostResolver,
+  uniteHostResolver,
 } from '../platform/settings/index.ts';
 import {
   adResultsStopRun,
@@ -66,7 +87,22 @@ export interface OpsPlatformDeps {
   configView: () => { name: string; value: string }[];
   /** the mail sender as an owner may see it: the From address, the server and its TLS mode; never the user or password */
   sender: { from: string; server: string; tls: string } | null;
+  /**
+   * M15-S2: the live Unite hosts (the API's own resolver, so a change applies on this process at once). Absent: one is made
+   * here from `uniteServer`.
+   */
+  uniteHosts?: UniteHostResolver | undefined;
+  /** the deployment's UNITE_SANDBOX_URL / UNITE_PRODUCTION_URL (config.unite) */
+  uniteServer?: { sandboxUrl?: string | undefined; productionUrl?: string | undefined } | undefined;
+  /**
+   * M15-IX group C (PADR-110 points 2 and 8): the API's own AI switches, so a change applies on this process at once (the
+   * workers read it again within 30 seconds). Absent: nothing to forget here.
+   */
+  aiSwitches?: AiPlatformSwitches | undefined;
 }
+
+/** The AI switch names of the console: the platform-wide one, then one per provider. */
+const AI_SWITCH_NAMES: readonly AiPlatformSwitchName[] = ['platform', ...AI_PROVIDERS];
 
 const reasonProps = {
   reason: { type: 'string', maxLength: 64 },
@@ -119,6 +155,23 @@ async function businessExists(db: Database, id: string): Promise<boolean> {
       .executeTakeFirst(),
   );
   return row !== undefined;
+}
+
+/** The inbox search's bounds in force (M15-IX-5) with the built-in values and when an owner last changed them. */
+async function inboxSearchView(tx: Parameters<typeof inboxSearchLimits>[0]) {
+  const limits = await inboxSearchLimits(tx);
+  const changed = await tx
+    .selectFrom('platform.platform_setting')
+    .select((eb) => eb.fn.max('changed_at').as('at'))
+    .where('name', 'in', ['inbox_search_window_days', 'inbox_search_min_chars'])
+    .executeTakeFirst();
+  return {
+    windowDays: limits.windowDays,
+    minChars: limits.minChars,
+    defaultWindowDays: DEFAULT_INBOX_SEARCH_WINDOW_DAYS,
+    defaultMinChars: DEFAULT_INBOX_SEARCH_MIN_CHARS,
+    changedAt: changed?.at ? new Date(changed.at).toISOString() : null,
+  };
 }
 
 export function opsPlatformRoutes(p: OpsPlatformDeps): OpsRoutes {
@@ -176,7 +229,32 @@ export function opsPlatformRoutes(p: OpsPlatformDeps): OpsRoutes {
 
     // ---------------- M17-20 Settings ----------------
 
+    const unite = p.uniteHosts ?? uniteHostResolver({ db, clock, server: p.uniteServer });
+
+    /** the media link settings in force (no row = PADR-111's defaults) and when an owner last changed them */
+    const mediaLinkView = async (tx: PlatformTx) => {
+      const rows = await tx.db
+        .selectFrom('platform.platform_setting')
+        .select(['name', 'value_int', 'changed_at'])
+        .where('name', 'in', ['media_link_minutes', 'media_link_fetches'])
+        .execute();
+      const of = (n: string) => rows.find((r) => r.name === n);
+      const minutes = of('media_link_minutes');
+      const fetches = of('media_link_fetches');
+      const changed = [minutes?.changed_at, fetches?.changed_at].filter((d): d is Date => d instanceof Date);
+      return {
+        minutes: minutes?.value_int ?? DEFAULT_MEDIA_LINK_MINUTES,
+        fetches: fetches?.value_int ?? DEFAULT_MEDIA_LINK_FETCHES,
+        defaultMinutes: DEFAULT_MEDIA_LINK_MINUTES,
+        defaultFetches: DEFAULT_MEDIA_LINK_FETCHES,
+        changedAt:
+          changed.length > 0 ? new Date(Math.max(...changed.map((d) => d.getTime()))).toISOString() : null,
+      };
+    };
+
     router.route('GET', '/platform/settings', 'settings.read', {}, async (_req, reply) => {
+      // its own read (no nested transaction); a schema without the text column shows the server and built-in hosts
+      const uniteHosts = await unite.view();
       const out = await db.withPlatform(async (tx) => {
         const row = await tx.db
           .selectFrom('platform.platform_setting')
@@ -191,10 +269,303 @@ export function opsPlatformRoutes(p: OpsPlatformDeps): OpsRoutes {
           },
           keys: await platformKeyStates(tx, p.keyInDeployment),
           secretStore: p.secrets !== undefined,
+          mediaLinks: await mediaLinkView(tx),
+          inboxSearch: await inboxSearchView(tx.db),
         };
       });
-      return reply.send(out);
+      return reply.send({ ...out, uniteHosts });
     });
+
+    // M15-IX group B (PADR-111 point 3): how long the one-time link a provider fetches a staff photo or file through lives, and
+    // how many fetches it answers. Live: the next link minted uses it (no restart). Both values are written together.
+    router.route<{ minutes: number; fetches: number; reason: string; ticket?: string }>(
+      'PUT',
+      '/platform/settings/media-links',
+      'settings.change',
+      {
+        schema: {
+          body: {
+            type: 'object',
+            required: ['minutes', 'fetches', 'reason'],
+            additionalProperties: false,
+            properties: {
+              minutes: {
+                type: 'integer',
+                minimum: PLATFORM_SETTINGS.media_link_minutes.min,
+                maximum: PLATFORM_SETTINGS.media_link_minutes.max,
+              },
+              fetches: {
+                type: 'integer',
+                minimum: PLATFORM_SETTINGS.media_link_fetches.min,
+                maximum: PLATFORM_SETTINGS.media_link_fetches.max,
+              },
+              ...reasonProps,
+            },
+          },
+        },
+      },
+      async (req, reply, ctx) => {
+        const at = clock.now();
+        await runPlatformAction(
+          db,
+          clock,
+          ctx.actor,
+          { action: 'settings.media_links', reasonCode: ctx.reason, ticket: ctx.ticket },
+          async (tx) => {
+            const operatorId = ctx.actor.operatorId;
+            await setPlatformSetting(tx, {
+              name: 'media_link_minutes',
+              value: req.body.minutes,
+              operatorId,
+              at,
+            });
+            await setPlatformSetting(tx, {
+              name: 'media_link_fetches',
+              value: req.body.fetches,
+              operatorId,
+              at,
+            });
+          },
+        );
+        return reply.send(await db.withPlatform((tx) => mediaLinkView(tx)));
+      },
+    );
+
+    // M15-IX-5 (PADR-109 point 6): the inbox search's message-text window and minimum length, live: the next search reads them
+    router.route<{ windowDays: number; minChars: number; reason: string; ticket?: string }>(
+      'PUT',
+      '/platform/settings/inbox-search',
+      'settings.change',
+      {
+        schema: {
+          body: {
+            type: 'object',
+            required: ['windowDays', 'minChars', 'reason'],
+            additionalProperties: false,
+            properties: {
+              windowDays: {
+                type: 'integer',
+                minimum: PLATFORM_SETTINGS.inbox_search_window_days.min,
+                maximum: PLATFORM_SETTINGS.inbox_search_window_days.max,
+              },
+              minChars: {
+                type: 'integer',
+                minimum: PLATFORM_SETTINGS.inbox_search_min_chars.min,
+                maximum: PLATFORM_SETTINGS.inbox_search_min_chars.max,
+              },
+              ...reasonProps,
+            },
+          },
+        },
+      },
+      async (req, reply, ctx) => {
+        const at = clock.now();
+        await runPlatformAction(
+          db,
+          clock,
+          ctx.actor,
+          { action: 'settings.inbox_search', reasonCode: ctx.reason, ticket: ctx.ticket },
+          async (tx) => {
+            const operatorId = ctx.actor.operatorId;
+            await setPlatformSetting(tx, {
+              name: 'inbox_search_window_days',
+              value: req.body.windowDays,
+              operatorId,
+              at,
+            });
+            await setPlatformSetting(tx, {
+              name: 'inbox_search_min_chars',
+              value: req.body.minChars,
+              operatorId,
+              at,
+            });
+          },
+        );
+        return reply.send(await db.withPlatform(({ db: tx }) => inboxSearchView(tx)));
+      },
+    );
+
+    // M15-IX group C (PADR-110 points 2 and 8): the platform-wide AI kill switch and the switch of each provider, from
+    // platform.platform_setting (no row = off). Applied live: this process forgets its cached value at once, the workers read it
+    // again within 30 seconds, so a switch turned off stops AI calls and queued automatic replies within the minute.
+    const aiView = async (tx: PlatformTx) => {
+      const rows = await tx.db
+        .selectFrom('platform.platform_setting')
+        .select(['name', 'value_int', 'changed_at'])
+        .where('name', 'in', [...Object.values(AI_PLATFORM_SETTING), AI_AUTO_REPLY_PER_MINUTE_SETTING])
+        .execute();
+      const of = (n: AiPlatformSwitchName) => rows.find((r) => r.name === AI_PLATFORM_SETTING[n]);
+      const at = (n: AiPlatformSwitchName) => of(n)?.changed_at?.toISOString() ?? null;
+      const perMinute = rows.find((r) => r.name === AI_AUTO_REPLY_PER_MINUTE_SETTING);
+      return {
+        autoReplyPerMinute: {
+          value: perMinute?.value_int ?? DEFAULT_AI_AUTO_REPLY_PER_MINUTE,
+          defaultValue: DEFAULT_AI_AUTO_REPLY_PER_MINUTE,
+          min: PLATFORM_SETTINGS.ai_auto_reply_per_minute.min,
+          max: PLATFORM_SETTINGS.ai_auto_reply_per_minute.max,
+          changedAt: perMinute?.changed_at?.toISOString() ?? null,
+        },
+        platformEnabled: of('platform')?.value_int === 1,
+        platformChangedAt: at('platform'),
+        providers: AI_PROVIDERS.map((provider) => ({
+          provider,
+          enabled: of(provider)?.value_int === 1,
+          changedAt: at(provider),
+        })),
+      };
+    };
+
+    router.route('GET', '/platform/ai', 'settings.read', {}, async (_req, reply) =>
+      reply.send(await db.withPlatform((tx) => aiView(tx))),
+    );
+
+    router.route<{ on: boolean; reason: string; ticket?: string }>(
+      'PUT',
+      '/platform/ai/switches/:name',
+      'settings.change',
+      {
+        schema: {
+          params: {
+            type: 'object',
+            required: ['name'],
+            properties: { name: { type: 'string', maxLength: 32 } },
+          },
+          body: {
+            type: 'object',
+            required: ['on', 'reason'],
+            additionalProperties: false,
+            properties: { on: { type: 'boolean' }, ...reasonProps },
+          },
+        },
+      },
+      async (req, reply, ctx) => {
+        const { name } = req.params as { name: string };
+        if (!(AI_SWITCH_NAMES as readonly string[]).includes(name)) throw new OpsProblem('not_found');
+        const at = clock.now();
+        await runPlatformAction(
+          db,
+          clock,
+          ctx.actor,
+          { action: `settings.ai_${name}`, reasonCode: ctx.reason, ticket: ctx.ticket },
+          (tx) =>
+            setAiPlatformSwitch(tx, {
+              name: name as AiPlatformSwitchName,
+              on: req.body.on,
+              operatorId: ctx.actor.operatorId,
+              at,
+            }),
+        );
+        p.aiSwitches?.invalidate();
+        return reply.send(await db.withPlatform((tx) => aiView(tx)));
+      },
+    );
+
+    // PADR-110 point 10: the automatic replies' vendor calls one business may make in a minute. Over it, a chat is handed to
+    // staff with no model call. Applied live like the switches.
+    router.route<{ value: number; reason: string; ticket?: string }>(
+      'PUT',
+      '/platform/ai/auto-reply-limit',
+      'settings.change',
+      {
+        schema: {
+          body: {
+            type: 'object',
+            required: ['value', 'reason'],
+            additionalProperties: false,
+            properties: {
+              value: {
+                type: 'integer',
+                minimum: PLATFORM_SETTINGS.ai_auto_reply_per_minute.min,
+                maximum: PLATFORM_SETTINGS.ai_auto_reply_per_minute.max,
+              },
+              ...reasonProps,
+            },
+          },
+        },
+      },
+      async (req, reply, ctx) => {
+        const at = clock.now();
+        await runPlatformAction(
+          db,
+          clock,
+          ctx.actor,
+          { action: 'settings.ai_auto_reply_limit', reasonCode: ctx.reason, ticket: ctx.ticket },
+          (tx) =>
+            setPlatformSetting(tx, {
+              name: 'ai_auto_reply_per_minute',
+              value: req.body.value,
+              operatorId: ctx.actor.operatorId,
+              at,
+            }),
+        );
+        p.aiSwitches?.invalidate();
+        return reply.send(await db.withPlatform((tx) => aiView(tx)));
+      },
+    );
+
+    // M15-S2: the Unite API host of one environment, live. An empty value clears the console value (the server setting, then
+    // the built-in host, is used again). Only a Unite host over https is taken: a business's Unite keys are sent to it.
+    router.route<{ value: string; reason: string; ticket?: string }>(
+      'PUT',
+      '/platform/settings/unite-hosts/:environment',
+      'settings.change',
+      {
+        schema: {
+          params: {
+            type: 'object',
+            required: ['environment'],
+            properties: { environment: { type: 'string', maxLength: 16 } },
+          },
+          body: {
+            type: 'object',
+            required: ['value', 'reason'],
+            additionalProperties: false,
+            properties: { value: { type: 'string', maxLength: 300 }, ...reasonProps },
+          },
+        },
+      },
+      async (req, reply, ctx) => {
+        const { environment } = req.params as { environment: string };
+        if (!(UNITE_ENVIRONMENTS as readonly string[]).includes(environment))
+          throw new OpsProblem('not_found');
+        const env = environment as UniteEnvironment;
+        const typed = req.body.value.trim();
+        const at = clock.now();
+        // one correlation id for the activity row and the log line, so an incident can join them
+        const actor = { ...ctx.actor, correlationId: ctx.actor.correlationId ?? uuidv7() };
+        const change = await runPlatformAction(
+          db,
+          clock,
+          actor,
+          { action: `settings.unite_${env}_url`, reasonCode: ctx.reason, ticket: ctx.ticket },
+          async (tx) => {
+            try {
+              return await setUniteHost(tx, {
+                environment: env,
+                value: typed === '' ? null : typed,
+                operatorId: ctx.actor.operatorId,
+                at,
+              });
+            } catch (e) {
+              // a refused host is logged as a refusal with the problem's code; the typed value is never logged
+              if (e instanceof UniteHostRefused)
+                throw new OpsProblem('validation_failed', { errors: [{ field: 'value', code: e.problem }] });
+              throw e;
+            }
+          },
+        );
+        // after the commit: which host had the businesses' Unite keys, and from when (origins only, never personal data)
+        router.deps.log.info('ops.unite_host_changed', {
+          unite_environment: env,
+          unite_old_origin: change.before ?? 'none',
+          unite_new_origin: change.after ?? 'cleared',
+          operator_id: actor.operatorId,
+          ops_action_id: actor.correlationId,
+        });
+        unite.invalidate();
+        return reply.send((await unite.view())[env]);
+      },
+    );
 
     router.route<{ value: number; reason: string }>(
       'PUT',
@@ -773,6 +1144,8 @@ export function opsPlatformDepsOf(
   config: Config,
   secrets: SecretStore | undefined,
   catalogue: PermissionCatalogue,
+  uniteHosts?: UniteHostResolver,
+  aiSwitches?: AiPlatformSwitches,
 ): OpsPlatformDeps {
   const inDeployment: Record<PlatformKeyName, boolean> = {
     meta_app_secret: config.meta !== undefined,
@@ -792,5 +1165,8 @@ export function opsPlatformDepsOf(
     sender: config.smtp
       ? { from: config.smtp.from, server: `${config.smtp.host}:${config.smtp.port}`, tls: config.smtp.tls }
       : null,
+    uniteServer: config.unite,
+    ...(uniteHosts ? { uniteHosts } : {}),
+    ...(aiSwitches ? { aiSwitches } : {}),
   };
 }

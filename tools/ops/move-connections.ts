@@ -215,6 +215,8 @@ const HINTS: Readonly<Record<string, string>> = {
     'Somebody began to open the new tenant (ops:tenant-lifecycle end-maintenance), so nothing is released any more. Finish the opening.',
   keys_check_failed:
     'The keys of the new tenant did not pass their check for these connections, or the provider did not answer. Nothing was released. Try once more after ten minutes. If the keys are refused again, run prepare-keys with new keys (runbook 2c, "When it goes wrong in the gap").',
+  keys_no_templates:
+    'The keys of the new tenant work, but Gallabox lists no template that names these channels, so the move cannot prove they belong to the account. Nothing was released. Add one approved template for each number in Gallabox, then run prepare-keys again.',
   busy: 'Another run of these steps is using the keys right now, or stopped a moment ago. Wait two minutes, then run it again.',
   already_connected:
     'These are connected in the new tenant already, so they cannot be given up here. The clinic can disconnect them in its settings later.',
@@ -258,6 +260,8 @@ const OUTCOMES: Readonly<Record<string, string>> = {
   stored: 'keys are stored',
   missing: 'keys are missing',
   check_failed: 'the keys did NOT pass their check (or the provider did not answer) and were removed again',
+  no_templates:
+    'the keys work, but Gallabox lists no template that names this channel, so it cannot be moved; they were removed again. Add one approved template in Gallabox, then run prepare-keys again',
   bound: 'bound',
   already_bound: 'was bound already',
   clinic_taken: 'NOT bound: another Location here has this Unite clinic',
@@ -348,7 +352,7 @@ try {
     if (r.length === 0) console.log('The old clinic has no WhatsApp number or Page to move.');
     for (const c of r) say(c.what, c.id, c.keys);
     if (!actor.confirm) console.log(DRY);
-    else if (r.some((c) => c.keys === 'missing' || c.keys === 'check_failed'))
+    else if (r.some((c) => c.keys === 'missing' || c.keys === 'check_failed' || c.keys === 'no_templates'))
       incomplete('NOT complete. The old clinic still holds everything.');
     else if (r.length > 0)
       console.log('Done. The old clinic still holds everything: next is release-connections.');
@@ -392,11 +396,11 @@ try {
       console.log(`  new connection ${c.connectionId}, sends for ${c.locations} Location(s)`);
       if (!c.purposesRead)
         console.log(
-          '  WARNING: the export of the move gave no template purposes: the clinic must set each one.',
+          "  WARNING: the export of the move gave no template purposes: each template took WhatsApp's category.",
         );
       if (c.withoutPurpose.length > 0)
         console.log(
-          `  templates without a purpose, nothing goes out with them until the clinic sets it: ${c.withoutPurpose.join(', ')}`,
+          `  templates without a purpose, their category was taken from WhatsApp: ${c.withoutPurpose.join(', ')}`,
         );
     }
     for (const c of r.pages) {

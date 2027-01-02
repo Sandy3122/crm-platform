@@ -17,7 +17,7 @@ export interface NotExportedCategory {
 /** The clinic's own records and settings that a deletion destroys and the export does not hold. */
 export const NOT_EXPORTED: readonly NotExportedCategory[] = [
   {
-    // M12-04, and it stays: the raw delivery is blanked within 30 days, and media is never downloaded
+    // M12-04, and it stays: the raw delivery is blanked within 30 days (media saved since M15-S111: `message_media`)
     code: 'message_contents',
     what:
       'pictures and voice notes (their messages are exported without content), the text of a pressed reply button, ' +
@@ -31,6 +31,122 @@ export const NOT_EXPORTED: readonly NotExportedCategory[] = [
     what: 'what a person typed as the reason for an emergency access (who, whom, when and the reason code are exported)',
     tables: [],
     columns: ['iam.break_glass_grant.note'],
+  },
+  {
+    // M15-S7 (PADR-105), for now: this build still runs on schema 107, which has none of these columns, and the export names
+    // its columns, so carrying them would fail every export there. They join the export (EXPORTED_SINCE, format 19) in the
+    // change that moves SUPPORTED_SCHEMA.min to 108. A website loaded from an export goes back to `marked`.
+    code: 'whatsapp_tracking',
+    what:
+      "how each website's tracking script treats WhatsApp links (the mode, the business's numbers, where the site's own " +
+      'visitor id is read and its pattern), the visitor id and reference code a chat or lead matched, and its New or ' +
+      'Returning label',
+    tables: [],
+    columns: [
+      'inbound.website.whatsapp_mode',
+      'inbound.website.whatsapp_numbers',
+      'inbound.website.site_id_source',
+      'inbound.website.site_id_name',
+      'inbound.website.site_id_pattern',
+      'conversation.conversation_identifier.site_visitor_id',
+      'conversation.conversation_identifier.whatsapp_ref',
+      'conversation.conversation_visit.visitor_id',
+      'inquiry.first_touch_identifier.site_visitor_id',
+      'inquiry.first_touch_identifier.whatsapp_ref',
+      'inquiry.first_touch_identifier.returning_kind',
+      'inquiry.first_touch_identifier.same_visitor_lead_id',
+    ],
+  },
+  {
+    // M15-DEL1..3 (PADR-107), for now: this build still runs on schema 108, which has none of these columns, and the export
+    // names its columns, so carrying them would fail every export there. They join the export in the change that moves
+    // SUPPORTED_SCHEMA.min to 110. Until then a loaded history row whose reference was emptied gets a fallback name (the
+    // database writes "(deleted stage)" or "(deleted automation)" where its check needs one) and the rest show no name.
+    code: 'deleted_setting_names',
+    what:
+      'the names that history keeps of a deleted setting (a stage, lost reason, source, Referrer, product, Location, ' +
+      'booking service or automation), and whether a deleted stage counted as qualified',
+    tables: [],
+    columns: [
+      'inquiry.stage_change.from_stage_label',
+      'inquiry.stage_change.to_stage_label',
+      'inquiry.stage_change.lost_reason_label',
+      'inquiry.stage_change.from_stage_qualified',
+      'inquiry.stage_change.to_stage_qualified',
+      'inquiry.bulk_job.stage_label',
+      'inquiry.bulk_job.lost_reason_label',
+      'adresult.ad_result.stage_label',
+      'inquiry.first_touch.source_label',
+      'inquiry.referrer_change.from_referrer_party',
+      'inquiry.referrer_change.to_referrer_party',
+      'deal.deal.product_name',
+      'platform.booking.location_name',
+      'platform.booking.service_name',
+      'inbound.message_attempt.location_name',
+      'platform.workflow_run.workflow_name',
+    ],
+  },
+  {
+    // M15-S111, for now: this build still runs on schema 110, which has none of these columns, and the export names its columns,
+    // so carrying them would fail every export there. They join the export in the change that moves SUPPORTED_SCHEMA.min to 111.
+    // The saved photos, voice notes and files themselves are never exported (the files helper, not a table).
+    code: 'message_media',
+    what:
+      'what kind a WhatsApp message that is not text was (a photo, a voice note, a file), the name of a file a customer ' +
+      'sent, the photos, voice notes, videos and files saved from those messages, and the names of the Meta campaign, ad ' +
+      'set and ad a lead came from (their ids are exported)',
+    tables: [],
+    columns: [
+      'conversation.message_stub.content_kind',
+      'conversation.message_stub.attachment_name',
+      'conversation.message_stub.media_status',
+      'conversation.message_stub.media_mime',
+      'conversation.message_stub.media_bytes',
+      'conversation.message_stub.media_key',
+      'inquiry.first_touch.campaign_name',
+      'inquiry.first_touch.adset_name',
+      'inquiry.first_touch.ad_name',
+    ],
+  },
+  {
+    // M15-IX group A, for now: this build still runs on schema 108 and up, which has none of these, and the export names its
+    // tables and columns, so carrying them would fail every export there. They join the export in the change that moves
+    // SUPPORTED_SCHEMA.min to 114.
+    code: 'inbox_setup',
+    what:
+      "the inbox's teams and their members, the team a conversation was given to, each person's pinned conversations, the " +
+      'chat tags and the tags on conversations, the automatic sharing of new chats per Location and who is available for it',
+    tables: [
+      'conversation.team',
+      'conversation.team_member',
+      'conversation.conversation_pin',
+      'conversation.chat_tag',
+      'conversation.conversation_tag',
+      'conversation.auto_assign_rule',
+      'conversation.agent_availability',
+      'conversation.auto_assign_turn',
+    ],
+    columns: ['conversation.conversation.assignee_team_id'],
+  },
+  {
+    // M15-IX group B, for now, as group A: this build still runs on schema 108 and up, which has none of these tables. They join
+    // the export in the change that moves SUPPORTED_SCHEMA.min to 115. A staff photo or file is a message's media, with the
+    // received ones (`message_contents`).
+    code: 'inbox_notes_and_quick_replies',
+    what: "staff's internal notes on conversations and whom they mentioned, and the quick replies (canned texts) set up for the inbox",
+    tables: ['conversation.note', 'conversation.note_mention', 'conversation.quick_reply'],
+  },
+  {
+    // M15-IX group C, for now, as groups A and B: this build still runs on schema 108 and up, which has none of these. They join
+    // the export in the change that moves SUPPORTED_SCHEMA.min to 116. The keys themselves are never exported: the rows hold a
+    // secret store reference and the last 4 characters, and the offboarding removes each secret (step `ai_keys`).
+    code: 'ai_assistant',
+    what:
+      "the AI assistant's set-up (which AI providers the business saved a key for, the last 4 characters of each key, the " +
+      'model and switch of each job, the automatic reply rules, the approved instructions and knowledge text) and which ' +
+      'messages the assistant sent',
+    tables: ['ai.provider_key', 'ai.job_config', 'ai.settings'],
+    columns: ['conversation.message_stub.sent_by_ai'],
   },
 ];
 
@@ -355,6 +471,10 @@ export const NOT_CLINIC_COLUMNS: Readonly<Record<string, string>> = {
   'platform.webhook_endpoint.slow_until': 'delivery health',
   'platform.webhook_endpoint.next_send_at': 'delivery health',
   'platform.webhook_endpoint.row_version': 'a change counter',
+  // M15-S7: the live check of the WhatsApp setup page, which a restore or a move starts afresh
+  'inbound.website.last_whatsapp_click_at': 'tracking health',
+  'inbound.website.last_whatsapp_match_at': 'tracking health',
+  'inbound.website.last_whatsapp_refused_at': 'tracking health',
   'platform.webhook_endpoint.deleted_at': 'only endpoints that are not deleted are exported',
   'inbound.whatsapp_connection.last_event_at': 'connection health',
   'inbound.whatsapp_connection.silence_alert_open': 'connection health',
@@ -427,6 +547,12 @@ export const NOT_CLINIC_RECORDS: readonly string[] = [
   'inbound.meta_page_request',
   // M12-04: the text of a message until it is sent; the thread holds the same text
   'inbound.message_outbox',
+  // M15-IX group B (PADR-111): a link a provider fetches a staff file through, living an hour; hashes, keys and counts only
+  'inbound.media_link',
+  // M15-IX group B: a staff photo or file uploaded and not sent yet, kept at most a day; once sent it is the message's media
+  'conversation.attachment',
+  // M15-IX group C: the AI log (ids, codes, token counts and times; never a text), the metering of the business's AI use
+  'ai.reply_log',
   'platform.billing_notice',
   'platform.business_event',
   'platform.change_entry',
@@ -453,6 +579,11 @@ export const NOT_CLINIC_RECORDS: readonly string[] = [
   // for at most 7 days, and is left out because it lives that short; a code that was used is already on its conversation
   // (conversation.conversation_visit, exported)
   'inbound.whatsapp_tap',
+  // M15-S7: a WhatsApp click of a website in `site_id` mode, waiting for its message, the same: at most 7 days, under the
+  // fingerprint of the site's id; a visit that was used is on its conversation (conversation.conversation_visit, exported)
+  'inbound.whatsapp_site_visit',
+  // M15-L2 (PADR-106): hourly counts of lead attempts refused or dropped before they were stored, codes only, kept 90 days
+  'inbound.intake_count',
   // computed from exported records
   'iam.service_relationship',
   'platform.field_value_index',

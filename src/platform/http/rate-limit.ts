@@ -24,6 +24,8 @@ export interface RateLimitConfig {
   searchPerUserPerMinute?: number;
   /** "try it" checks of the automation builder per minute per person (M16-08e; default 20) */
   workflowTriesPerUserPerMinute?: number;
+  /** fetches of the public media links per minute per source address (M15-IX group B; default 1200) */
+  mediaLinkPerMinute?: number;
   /** staff invites one admin may send per hour (M10-20; default 30) */
   invitesPerInviterPerHour?: number;
   /** staff invites one tenant may send per hour, all admins together (M10-20; default 100) */
@@ -43,6 +45,15 @@ interface Bucket {
  */
 export const WORKFLOW_TRIES_PER_USER_PER_MINUTE = 20;
 
+/**
+ * The pattern test box of the WhatsApp tracking page (M15-S7): each try compiles a pattern and runs it over a sample, so a
+ * person gets thirty a minute, far above what anyone types.
+ */
+export const PATTERN_CHECKS_PER_USER_PER_MINUTE = 30;
+
+/** M15-IX group C: AI calls staff ask for, per person and per business per minute (see `aiCall`). */
+export const AI_CALLS_PER_USER_PER_MINUTE = 20;
+export const AI_CALLS_PER_TENANT_PER_MINUTE = 60;
 /** Default invite limits (M10-20): enough to bring a clinic's whole team on in an afternoon, not to spam. */
 export const DEFAULT_INVITES_PER_INVITER_PER_HOUR = 30;
 export const DEFAULT_INVITES_PER_TENANT_PER_HOUR = 100;
@@ -109,6 +120,9 @@ export function sourceKey(source: string): string {
     .map((g) => Number.parseInt(g, 16).toString(16))
     .join(':')}::/64`;
 }
+
+/** M15-IX group B: public media link fetches per source address per minute (the provider's servers share one address). */
+const DEFAULT_MEDIA_LINK_PER_MINUTE = 1200;
 
 /** M17-21: exact-address delivery lookups per operator per minute (the console's E-mail page). */
 const OPS_MAIL_LOOKUPS_PER_MINUTE = 10;
@@ -197,6 +211,17 @@ export class RateLimiter {
   }
 
   /**
+   * One fetch of a short-lived media link (PADR-111), before any database work: its own bucket per source address (IPv6 by its
+   * /64), lower than the pre-auth one. A provider fetches a link once or a few times, so the default sits well above a busy
+   * platform's file sends; a forged token is refused by its tag before any database work anyway.
+   */
+  mediaLink(source: string): void {
+    this.#take([
+      [`media_link:${sourceKey(source)}`, this.#cfg.mediaLinkPerMinute ?? DEFAULT_MEDIA_LINK_PER_MINUTE],
+    ]);
+  }
+
+  /**
    * A vendor webhook whose signature already verified, so only the vendor's own traffic spends tokens. Keyed by the
    * source address; the limit sits far above normal traffic because nothing recovers a WhatsApp message we refuse
    * (the lead sweep only recovers leads), so a trip is logged by the route as an alert.
@@ -242,6 +267,23 @@ export class RateLimiter {
         this.#cfg.workflowTriesPerUserPerMinute ?? WORKFLOW_TRIES_PER_USER_PER_MINUTE,
       ],
     ]);
+  }
+
+  /**
+   * One AI call a person asks for (M15-IX group C, PADR-110 point 10): a summary, a reply draft, an assist, a key check or a model
+   * list. Each one costs the business money at its vendor, so a person gets 20 a minute and the whole business 60 (the
+   * per-business per-minute AI rate; per API copy, divided by the copies like every bucket here).
+   */
+  aiCall(tenantId: string, principalId: string): void {
+    this.#take([
+      [`ai:${tenantId}:${principalId}`, AI_CALLS_PER_USER_PER_MINUTE],
+      [`ai:${tenantId}`, AI_CALLS_PER_TENANT_PER_MINUTE],
+    ]);
+  }
+
+  /** One try of the pattern test box by one person (M15-S7): keyed by the tenant and the person's own id. */
+  patternCheck(tenantId: string, principalId: string): void {
+    this.#take([[`pattern:${tenantId}:${principalId}`, PATTERN_CHECKS_PER_USER_PER_MINUTE]]);
   }
 
   /**

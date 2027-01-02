@@ -3,6 +3,7 @@
 // activity-log helper of ops actions.
 // M17-15 People and M17-18 Our team and the activity log
 export {
+  causeCodeOf,
   type OpsActionMeta,
   type OpsActor,
   OpsLogUnavailable,

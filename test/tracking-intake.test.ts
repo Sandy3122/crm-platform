@@ -789,6 +789,8 @@ describe('a source rule changes the category of a lead from outside, only at cre
       } as unknown as LeadIntakeRequest),
     );
     expect(again.outcome).toBe('already_here');
+    // M15-L5b: with the lead that holds it, so the lead log links it
+    expect(again).toEqual({ outcome: 'already_here', inquiryId: meta.inquiryId });
   });
 
   it('an organic Meta form lead (not "website") is recognised as a repeat as well: the channel decides, not the category', async () => {

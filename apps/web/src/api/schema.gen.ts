@@ -390,7 +390,11 @@ export interface paths {
         get: operations["getWorkflow"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete an automation
+         * @description Needs `workflows.manage`; a published (active or paused) automation is archived first in the same call, which also needs `workflows.publish`, and its waiting runs end with reason `workflow_deleted` (`ended_runs` says how many, so how many messages will not be sent). A draft or an archived one is deleted at once. Its runs stay in the reports under its name. A built-in automation (a notification type's) answers 409 `built_in`; one a notification type points at 409 `in_use`. While published versions cannot be erased by the application (the database check keeps them append-only), an automation that was ever published answers 409 `in_use` with kind `published_versions`. A starter automation that was deleted is never seeded again. Another tenant's automation answers 404 like an unknown one.
+         */
+        delete: operations["deleteWorkflow"];
         options?: never;
         head?: never;
         /**
@@ -659,6 +663,54 @@ export interface paths {
         get: operations["getLocation"];
         put?: never;
         post?: never;
+        /**
+         * Delete a Location nothing uses
+         * @description Needs `locations.manage` for the whole tenant. Erases the Location with its own settings (hours, closures, locale, booking rule) when no current record uses it. Otherwise 409 `in_use` with `usage`: counts per kind (`contacts`, `leads`, `deals`, `tasks`, `conversations`, `past_bookings`, `draft_automations`, `saved_views`, `location_access`, ...), never a name; `action` says whether `move-and-delete` moves them (`move`), removes them with it (`remove`) or they must be changed first (`block`: `future_bookings`, `published_automations`, `booking_system`, `whatsapp_channel`). The last Location answers 409 `last_location`. History (sent messages) keeps the Location's name. Another tenant's Location answers 404 like an unknown one. 503 `schema_out_of_range` while the database is older than this build.
+         */
+        delete: operations["deleteLocation"];
+        options?: never;
+        head?: never;
+        /**
+         * Rename a Location or change its time zone
+         * @description Needs `locations.manage` for the whole tenant and `If-Match`, the ETag of `GET /v1/locations/{id}` (428 without, 412 `precondition_failed` with the current ETag when it changed). JSON Merge Patch of `name` and `time_zone`; the country stays. A name another Location of the business has answers 400 `bad_request` with errors[] field `name` code `taken`; a time zone that is not an IANA zone field `time_zone` code `invalid`. The audit row names the fields that changed, never their values. Another tenant's Location answers 404 like an unknown one. The answer is never cached.
+         */
+        patch: operations["updateLocation"];
+        trace?: never;
+    };
+    "/v1/locations/{id}/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What uses a Location
+         * @description Needs `locations.manage` for the whole tenant. The counts `DELETE` and `move-and-delete` work from, kinds and counts only. An empty list: the Location can be deleted at once (unless it is the last one). Another tenant's Location answers 404 like an unknown one. Never cached.
+         */
+        get: operations["getLocationUsage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/locations/{id}/move-and-delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Move everything to another Location, then delete this one
+         * @description Needs `locations.manage` for the whole tenant. In one transaction: every current record (Contacts, leads, Deals, tasks, conversations, lead sources, Facebook pages, ad result rules, booking resources, past bookings) moves to `replacement_location_id`; draft automations, saved views and form maps that name the Location are re-pointed; access rights held only at this Location are removed with it, and given again at the replacement when `grant_same_access` is true (that needs `roles.assign` or `roles.manage` and passes the escalation rule; a refusal is 403 and nothing changes; the caller's own rights are not given again). Past bookings keep the old Location's name as where they happened, sent messages keep it too. Moved records go to the change feed as `updated` entries with origin `settings_move`; no business event is emitted and no automation starts. Refused, with nothing changed: 409 `in_use` with the kinds that never move (`future_bookings`, `published_automations`, `booking_system`, `whatsapp_channel`, `booking_resource_same_name`); 409 `too_many_to_move` above 10,000 records; 409 `last_location`. The replacement is the same tenant's (another tenant's or an unknown id answers 404), and not this Location (422 `target_invalid`). Moving records to another Location makes them visible to its staff.
+         */
+        post: operations["moveAndDeleteLocation"];
         delete?: never;
         options?: never;
         head?: never;
@@ -729,10 +781,54 @@ export interface paths {
         get?: never;
         /**
          * Rename or retire a tag
-         * @description Needs `contacts.manage` for the whole tenant. The label and the retired flag are all that change; nothing deletes a tag, because a deleted one would quietly change what every saved view and published workflow means. A retired tag cannot be added to anybody any more, stays on the people who carry it, and can still be removed.
+         * @description Needs `contacts.manage` for the whole tenant. The label (a rename) and the retired flag are all that change here; `DELETE` and `move-and-delete` delete a tag, refused while a published automation names it. A retired tag cannot be added to anybody any more, stays on the people who carry it, and can still be removed.
          */
         put: operations["updateContactTag"];
         post?: never;
+        /**
+         * Delete a tag nothing uses
+         * @description Needs `contacts.manage` for the whole tenant. Erases the tag when nothing current uses it. Otherwise 409 `in_use` with `usage`, counts per kind: `contacts` move as in a merge (each Contact carries the replacement once: the union, no duplicates); `draft_automations` and `saved_views` are re-pointed; `published_automations` block. Each Contact that changed gets a new version and an `updated` feed entry with origin `settings_move`. Kinds and counts only, never a name. Another tenant's item or replacement answers 404 like an unknown one. No business event is emitted and no automation starts. 503 `schema_out_of_range` while the database is older than this build.
+         */
+        delete: operations["deleteContactTag"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/contact-tags/{id}/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What uses a tag
+         * @description Needs `contacts.manage` for the whole tenant. The counts `DELETE` and `move-and-delete` work from, kinds and counts only. An empty list: the tag can be deleted at once. Another tenant's item answers 404 like an unknown one. Never cached.
+         */
+        get: operations["getContactTagUsage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/contact-tags/{id}/move-and-delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Move everything to another tag, then delete this one
+         * @description Needs `contacts.manage` for the whole tenant. In one transaction every current record moves to `replacement_id` and the tag is erased: `contacts` move as in a merge (each Contact carries the replacement once: the union, no duplicates); `draft_automations` and `saved_views` are re-pointed; `published_automations` block. Each Contact that changed gets a new version and an `updated` feed entry with origin `settings_move`. The replacement is a tag that is not retired; otherwise 422 `target_invalid`. Refused, with nothing changed: 409 `in_use` with the kinds that never move; 409 `too_many_to_move` above 10,000 records; the tag itself as its replacement is 422 `target_invalid`. Kinds and counts only, never a name. Another tenant's item or replacement answers 404 like an unknown one. No business event is emitted and no automation starts. 503 `schema_out_of_range` while the database is older than this build.
+         */
+        post: operations["moveAndDeleteContactTag"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1489,7 +1585,7 @@ export interface paths {
         };
         /**
          * List conversations
-         * @description Needs `conversations.view`; only threads in the caller's Locations whose Contact the caller may see (a held Contact's threads are left out without `retention_hold.view`), so a page can hold fewer than `limit` entries. Threads held for staff (nobody known yet) are visible in their Location. Filters are ids and codes only; a message body is never a filter. Shared inbox filters: `mine` (assigned to the caller), `unassigned` (nobody, or a Membership that is no longer active), `held` (held for staff) and `needs_reply` (open, and the last message by arrival is from the person or is a staff reply whose send failed or expired); `true` applies a filter, and filters combine with AND. No totals; a row never carries message text.
+         * @description Needs `conversations.view`; only threads in the caller's Locations whose Contact the caller may see (a held Contact's threads are left out without `retention_hold.view`), so a page can hold fewer than `limit` entries. Threads held for staff (nobody known yet) are visible in their Location. Filters are ids and codes only; a message body is never a filter. Shared inbox filters: `mine` (assigned to the caller), `unassigned` (nobody, or a Membership that is no longer active), `held` (held for staff) and `needs_reply` (open, and the last message by arrival is from the person or is a staff reply whose send failed or expired); `true` applies a filter, and filters combine with AND. The inbox folders (`folder`): `unassigned` (open, and nobody or a Membership that is no longer active has it), `mine` (open and the caller's), `mentions` (a note names the caller and they have not marked it read; a staff member only), `pinned` (the caller's pins), `open` and `resolved`; `team_id` and `tag_id` give the chats of one team or with one chat tag. No totals here (the counts are `GET /v1/conversations/counts`). A row may carry the last message's preview (`last_message_preview`) unless the business switched it off; its text for every staff member who sees the row (owner, 2027-01-01), never for a service client (an API integration gets the kind only) or an operator's support view or founder look (kind only), and a page that carries preview text is audited once (`conversation.previews_read`, the chats' ids and a count, never the text). Below the database version of these features, `folder`, `team_id` and `tag_id` find nothing.
          */
         get: operations["listConversations"];
         put?: never;
@@ -1552,6 +1648,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/conversations/{id}/messages/{messageId}/media": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The saved photo, voice note, video or file of a message
+         * @description The file saved from a WhatsApp message that is not text (`media_status` is `stored` on the message). Needs `conversations.view` in the thread's Location and, as for a message body, `health_data.view` (or `clinical_record.view`) there: without it, for another tenant's or another Location's thread, for a message of another thread and for a message with no stored file the answer is the same 404. Served with the stored type (inline for a photo, audio and video, as an attachment otherwise), never cached. Audited (`conversation.media_read`, ids only). 503 `database_unavailable` when this deployment has no file store.
+         */
+        get: operations["getConversationMessageMedia"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/conversations/{id}/assign": {
         parameters: {
             query?: never;
@@ -1563,7 +1679,7 @@ export interface paths {
         put?: never;
         /**
          * Assign a conversation to a staff member
-         * @description Needs `conversations.manage` in the thread's Location and `If-Match` (428 without, 412 when stale). The Membership must be an active one of this tenant: another tenant's and an unknown one answer the same 404. A Membership without `conversations.view` in the thread's Location is refused 400 `bad_request` with `errors[].code` `assignee_cannot_view` and nothing changes. The answer holds the id and version only.
+         * @description Needs `conversations.manage` in the thread's Location and `If-Match` (428 without, 412 when stale). The Membership must be an active one of this tenant: another tenant's and an unknown one answer the same 404. A Membership without `conversations.view` in the thread's Location is refused 400 `bad_request` with `errors[].code` `assignee_cannot_view` and nothing changes. With `team_id` the thread is given to a team: alone, it waits in the team with nobody (a team none of whose members may see the Location is 400 `assignee_cannot_view` on `team_id`); with `membership_id` too, that person must be a member of the team (`not_a_team_member`). Another business's team is 404. The answer holds the id and version only.
          */
         post: operations["assignConversation"];
         delete?: never;
@@ -1583,7 +1699,7 @@ export interface paths {
         put?: never;
         /**
          * Clear the assignee of a conversation
-         * @description Needs `conversations.manage` in the thread's Location and `If-Match` (428 without, 412 when stale).
+         * @description Needs `conversations.manage` in the thread's Location and `If-Match` (428 without, 412 when stale). Takes the thread from its team too.
          */
         post: operations["unassignConversation"];
         delete?: never;
@@ -1603,9 +1719,97 @@ export interface paths {
         put?: never;
         /**
          * Reply on a conversation through the send path
-         * @description Needs `conversations.manage` in the thread's Location. Either `text` (a reply, only inside the 24-hour window that the person's last message opened) or a template (`template_name`, `language`, `body_values`; sent as transactional, and the template's effective category applies: a marketing template needs marketing consent and is refused after a STOP). The outbound message is recorded on the thread and the send queued in one transaction. A refusal of the send path is 400 `bad_request` with the refusal in `errors[].code` (`outside_window`, `consent_missing`, `opted_out`, `template_not_sendable`, `no_connection`, `recipient_mismatch`) and nothing is recorded or queued; `GET .../templates` lists what may be sent instead. A reply leaves only from the connection the person wrote to: when the thread's Location is served by another connection (a thread moved between Locations) it is `no_connection`. 202: the recorded message's id only (no text, no number); accepted is not delivered.
+         * @description Needs `conversations.manage` in the thread's Location. Either `text` (a reply, only inside the 24-hour window that the person's last message opened) or a template (`template_name`, `language`, `body_values`; sent as transactional, and the template's effective category applies: a marketing template needs marketing consent and is refused after a STOP). The outbound message is recorded on the thread and the send queued in one transaction. A refusal of the send path is 400 `bad_request` with the refusal in `errors[].code` (`outside_window`, `consent_missing`, `opted_out`, `template_not_sendable`, `no_connection`, `recipient_mismatch`) and nothing is recorded or queued; `GET .../templates` lists what may be sent instead. Once the template sync has read a template, `body_values` needs one non-empty value for each of its `variables`, keyed by the variable's name: each missing one is an `errors[]` entry with the field `body_values.<name>` and the code `required`, and only the template's own variables are sent. A template whose `unsupported` is set is refused with `template_name`/`template_not_supported`. The thread then records the template's text with the values filled in, and a thread that nobody and no team has is given to the staff member who sent the template. A reply leaves only from the connection the person wrote to: when the thread's Location is served by another connection (a thread moved between Locations) it is `no_connection`. 202: the recorded message's id only (no text, no number); accepted is not delivered.
          */
         post: operations["replyToConversation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/conversations/{id}/notes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The internal notes of a conversation
+         * @description Staff's notes on the chat, oldest first, never sent to the customer. Needs what reading the chat needs (`conversations.view` in its Location). `body` is given to a staff member only: a service client (an API integration) and an operator's support view get the note without it. A page with texts is audited once (`conversation.notes_read`, the chat's id and a count, never the text). `mention_unread` is given on a note that names the caller. 503 `schema_out_of_range` while the database is older than this build.
+         */
+        get: operations["listConversationNotes"];
+        put?: never;
+        /**
+         * Add an internal note, naming people to tell
+         * @description Needs what replying needs (`conversations.manage` in the chat's Location) and a staff member (a service client: 403). `mention_ids` (at most 20) are Memberships to tell; each must be an active staff member who may see the chat's Location, otherwise 400 `bad_request` with `mention_cannot_view` on `mention_ids` and nothing is written. Naming yourself is ignored. An erased person's chat takes no note (409). The answer is the note's id only. The note changes no version of the chat and is not in the change feed.
+         */
+        post: operations["createConversationNote"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/conversations/{id}/notes/{note_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Change the text of your own note
+         * @description Only the note's author (403 for anyone else); needs `conversations.manage` in the chat's Location. Its mentions stay. A deleted note, another chat's or another business's answers 404.
+         */
+        put: operations["editConversationNote"];
+        post?: never;
+        /**
+         * Delete your own note
+         * @description Only the note's author. The text and its mentions go.
+         */
+        delete: operations["deleteConversationNote"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/conversations/{id}/mentions/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark your mentions on a conversation read
+         * @description The caller's own unread mentions on the chat are read now, so it leaves their Mentions folder. A staff member only (a service client: 403); needs that the caller sees the chat.
+         */
+        post: operations["markConversationMentionsRead"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/conversations/{id}/attachments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Upload a photo or file to send on a conversation
+         * @description The file's bytes are the body, with its own Content-Type (no form, no file name). Needs `conversations.manage` in the chat's Location and a staff member. Allowed: JPEG and PNG photos up to 5 MB; MP4 and 3GPP videos, AAC, AMR, MP3, MP4 and OGG audio, and text, PDF, Word, Excel and PowerPoint documents up to 16 MB. Another type is 400 `type_not_allowed` on `content-type`, a photo or PDF whose bytes are not one `type_mismatch`, a larger file `too_big` (or 413 past 16 MB). The file is stored encrypted; send it with `POST .../reply` and `attachment_id` within a day (older unsent uploads are deleted). Only the uploader can send it.
+         */
+        post: operations["uploadConversationAttachment"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1692,6 +1896,546 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/conversations/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Search the inbox by name, phone or message text
+         * @description The words travel in the JSON body only, never in the URL, and are never logged or stored. Read-only: no Idempotency-Key. Needs `conversations.view` (403 without it). Only the threads of the list: the caller's Locations, and a held Contact's threads only for a caller holding `retention_hold.view`. A thread matches by its Contact's name or phone (only where the caller holds `contacts.view`, for an active Contact), by its own WhatsApp number (a thread with no Contact, or a Contact the caller may see), or, for a staff member only, by the text of a message of the last days the platform allows (180 unless changed); when the business turned the message preview off, message text is searched only where the caller may read message bodies. A search stopped at its time limit is 503. A service client never matches message text and never gets a `snippet`. `text` needs at least the platform's minimum length (3 unless changed): a shorter one is 400 `bad_request` with `text`/`too_short`. LIKE wildcards are matched as written. Newest threads first, at most 50 per page, with an opaque cursor and no totals; a page can hold fewer results than the limit and still have a `next_cursor`. A hit is a list row (`conversation`, with its preview as in the list), what it matched (`matched_on`) and, for a staff member's message match, `snippet`: at most 80 characters of the newest matching message, built when the page is read. Searches spend from the per-user search rate (429 `rate_limited` with Retry-After).
+         */
+        post: operations["searchConversations"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/conversations/counts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Count the inbox folders
+         * @description Needs `conversations.view`. Only the threads in the caller's Locations; a held Contact's threads count only for a caller holding `retention_hold.view` for the whole business. Each count stops at `cap` (999): a count equal to `cap` means that many or more. `mentions` counts the chats with a note naming the caller that they have not marked read (0 for a service client). 503 `schema_out_of_range` while the database is older than this build.
+         */
+        get: operations["getConversationCounts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/conversations/{id}/assignable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Who this conversation can be given to
+         * @description The people and teams the "Assign to…" and "Share with a team…" pickers offer for one thread. Needs what assigning needs: `conversations.manage` in the thread's Location (403 without it), not `members.manage`; a thread the caller cannot see (another business's, another Location's, a held one) answers 404. `people` are the active staff who may see the thread's Location (`conversations.view` there), in id order, at most 500 checked (`truncated` is true when the business has more active staff than that, so some were not checked); `display_name` is their sign-in address for a staff caller, or null when none can be read, and always null for a service client (an API integration never receives a person's e-mail address). `teams` are the teams with at least one of those people (empty while the database is older than the teams). Read-only, no-store; the names are never logged.
+         */
+        get: operations["listConversationAssignable"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/conversations/{id}/pin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Pin a conversation for yourself
+         * @description A staff member's own pin (a service client has none: 403). Needs that the caller sees the thread; another business's thread answers 404. Idempotent. 503 `schema_out_of_range` while the database is older than this build.
+         */
+        put: operations["pinConversation"];
+        post?: never;
+        /**
+         * Unpin a conversation
+         * @description The caller's own pin. Idempotent.
+         */
+        delete: operations["unpinConversation"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/conversations/{id}/tags/{tag_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Put a chat tag on a conversation
+         * @description Needs `conversations.manage` in the thread's Location. Idempotent: a tag the thread carries changes nothing. A retired tag is 400 (`retired` on `tag_id`). Another business's tag or thread answers 404. A change gives the thread a new version and a change-feed entry (ids only).
+         */
+        put: operations["addTagToConversation"];
+        post?: never;
+        /**
+         * Take a chat tag off a conversation
+         * @description Needs `conversations.manage` in the thread's Location. Idempotent. A retired tag can be removed.
+         */
+        delete: operations["removeTagFromConversation"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/conversation-tags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the chat tags
+         * @description The business's closed list of chat tags, retired ones included. Needs `conversations.view` somewhere, or `inbox.manage`.
+         */
+        get: operations["listConversationTags"];
+        put?: never;
+        /**
+         * Create a chat tag
+         * @description Needs `inbox.manage` for the whole business. A label is 1-60 characters and unique without regard to case (400 `already_used` on `label`).
+         */
+        post: operations["createConversationTag"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/conversation-tags/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Rename or retire a chat tag
+         * @description Needs `inbox.manage`. A retired tag can no longer be added; threads that carry it keep it. A tag is never deleted.
+         */
+        put: operations["updateConversationTag"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/conversations/{id}/ai/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * An AI summary of a chat, for staff
+         * @description M15-IX group C. A staff member's own session with `conversations.view` in the chat's Location (another business's or Location's chat answers 404) and the right to read its texts (`health_data.view` or `clinical_record.view` there; else 403). The newest 40 texts go to the business's own AI provider through the one AI gateway; the answer comes back here only and nothing is stored but the AI log (ids, codes, token counts). Nothing is sent to the customer. Without the AI set up (the platform's or the business's switch, the job switched on, a key) or when the vendor fails: 400 with `errors[0].field` `ai` and the code (`platform_off`, `business_off`, `job_off`, `no_job_config`, `provider_off`, `no_key`, `key_refused`, `quota_exhausted`, `rate_limited`, `timeout`, ...). `language` (BCP 47, default `en`) is the summary's language. No Idempotency-Key: an answer is never stored. Rate limited per person and per business. 503 `schema_out_of_range` while the database is older than this build.
+         */
+        post: operations["aiConversationSummary"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/conversations/{id}/ai/reply-draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * An AI suggestion for the next reply, for the reply box
+         * @description M15-IX group C. Who and what as for the summary. The business's approved instructions and knowledge text (`PUT /v1/ai/settings`) guide it. The suggestion is only returned: the staff member reads, changes and sends it with `POST /v1/conversations/{id}/reply`. Nothing is sent or stored.
+         */
+        post: operations["aiConversationReplyDraft"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/conversations/{id}/ai/assist": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * AI help with a staff member's own text (rewrite, shorten, translate, ...)
+         * @description M15-IX group C. Who as for the summary. Only the text given is sent (not the chat). `instruction`: `rewrite`, `shorten`, `translate` (needs `language`, BCP 47), `friendlier`, `formal` or `fix` (spelling and grammar). The changed text is only returned. Errors as for the summary.
+         */
+        post: operations["aiConversationAssist"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ai/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The business's AI set-up
+         * @description Needs `ai.assistant.manage` for the whole business, in a staff member's own session. The platform's switches (the operator's), every provider with whether the platform allows it and the saved key (its last 4 characters and its check, never the key), each job's provider, model and switch with warnings (`no_key`, `key_invalid`, `provider_off`, `model_not_listed`), and the settings of the automatic reply, with warnings (`platform_off`, `ai_off`, `disclosure_off`, `no_instructions`, `urgent_defaults_off`, `handoff_defaults_off`). A warning never stops a save.
+         */
+        get: operations["getAiSettings"];
+        /**
+         * Change the business's AI and automatic reply settings
+         * @description Needs `ai.assistant.manage`. Only what the body names changes. `ai_enabled` is the business's own AI switch (off stops every AI call). The automatic reply (`auto_reply_enabled`, off by default) answers a customer's text by itself: only chats nobody has (`auto_reply_when` `unassigned`) or every chat (`always`); `hours_mode` `always`, `within` or `outside` the hours (`hours_start`/`hours_end` in minutes of the day, `hours_days` 1 = Monday, in the Location's time zone); at most `reply_cap_per_hour` (1-10) and `reply_cap_per_day` replies per chat. An urgent message or one asking for a person (the platform's words unless switched off, and the business's own) hands the chat to staff with a holding reply, and AI stays quiet on it until a person writes. `instructions` and `knowledge` are the only facts it may use; a reply carries no link, phone or e-mail but the business's own (`link_hosts`, `allowed_emails`). `disclosure` (on by default) puts "Automated assistant:" or `disclosure_text` in front. 400 with the field and a code for a value outside its limits.
+         */
+        put: operations["changeAiSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ai/keys/{provider}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Save or replace the business's key for one AI provider
+         * @description Needs `ai.assistant.manage`, a staff member's own session, and `accept_disclosure` true (the admin accepts that chat texts go to this provider). The key is checked once against the provider's model list through the one AI gateway, then kept in the secret store only: it is never returned, logged or shown again (only its last 4 characters). `status`: `ok`, `invalid` (the provider refused it) or `unchecked` (the provider could not be asked; `check_code` says why). A key that did not pass is still saved, with the warning. No Idempotency-Key: the idempotency store would keep a fingerprint of the key; saving the same key again is harmless. 404 for an unknown provider.
+         */
+        put: operations["saveAiKey"];
+        post?: never;
+        /**
+         * Remove the business's key for one AI provider
+         * @description Needs `ai.assistant.manage`. The key is removed from the secret store; the jobs using this provider stop (their calls answer `no_key`). 404 when no key is saved.
+         */
+        delete: operations["removeAiKey"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ai/keys/{provider}/models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The provider's model list, read with the saved key
+         * @description Needs `ai.assistant.manage`. For the model picker of a job. 400 with `errors[0].field` `ai` and the code when the list cannot be read (`no_key`, `provider_off`, `key_refused`, ...). 404 for an unknown provider. Rate limited.
+         */
+        get: operations["listAiModels"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ai/jobs/{job}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * The provider, model and switch of one AI job
+         * @description Needs `ai.assistant.manage`. Jobs: `summary`, `reply_draft`, `assist`, `auto_reply`. A model the provider's list does not name is saved with the warning `model_not_listed` (the list is read with the saved key; without it no verdict, `model_listed` null). Other warnings: `no_key`, `key_invalid`, `provider_off`. 404 for an unknown job.
+         */
+        put: operations["saveAiJob"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/quick-replies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The quick replies for the inbox composer
+         * @description Needs `conversations.view` somewhere, or `inbox.manage`. A staff member gets the business-wide replies and those of the Locations where they see chats; the inbox manager every one. Plain text: the composer inserts it and the reply is sent as any text (the 24-hour window applies). 503 `schema_out_of_range` while the database is older than this build.
+         */
+        get: operations["listQuickReplies"];
+        put?: never;
+        /**
+         * Create a quick reply
+         * @description Needs `inbox.manage`. A shortcut is lowercase letters, digits, `-` and `_` (1-32), unique per business and Location (400 `already_used` on `shortcut`). `location_id` null or left out: for every Location.
+         */
+        post: operations["createQuickReply"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/quick-replies/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Change a quick reply
+         * @description Needs `inbox.manage`. Only what the body names changes.
+         */
+        put: operations["updateQuickReply"];
+        post?: never;
+        /**
+         * Delete a quick reply
+         * @description Needs `inbox.manage`.
+         */
+        delete: operations["deleteQuickReply"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/media-links/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The file behind a short-lived media link (for the messaging provider)
+         * @description Public: the messaging provider fetches a staff photo or file it is sending through this link. The token is opaque; the link lives 60 minutes and answers 5 fetches (owner settings in the operator console). An unknown, expired or used-up token answers the same 404. Never cached (`Cache-Control: no-store`), served with `X-Content-Type-Options: nosniff`, as an attachment with a sandbox CSP. Rate limited.
+         */
+        get: operations["fetchMediaLink"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teams": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the inbox teams
+         * @description Every team with its members (Membership ids). Needs `conversations.view` somewhere, or `inbox.manage`.
+         */
+        get: operations["listTeams"];
+        put?: never;
+        /**
+         * Create a team
+         * @description Needs `inbox.manage` for the whole business. A name is 1-60 characters and unique without regard to case (400 `already_used` on `name`).
+         */
+        post: operations["createTeam"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teams/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Rename a team
+         * @description Needs `inbox.manage`.
+         */
+        put: operations["renameTeam"];
+        post?: never;
+        /**
+         * Delete a team
+         * @description Needs `inbox.manage`. Its threads leave the team (their person stays), each with a new version. A team that an automatic-sharing rule names is 409 `in_use` (kind `auto_assign_rules`): change the rule first.
+         */
+        delete: operations["deleteTeam"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teams/{id}/members/{membership_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Add a person to a team
+         * @description Needs `inbox.manage`. An active staff Membership of this business; another business's, an unknown one or an inactive one answers 404. Idempotent.
+         */
+        put: operations["addTeamMember"];
+        post?: never;
+        /**
+         * Take a person off a team
+         * @description Needs `inbox.manage`. Idempotent. Their threads stay theirs.
+         */
+        delete: operations["removeTeamMember"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/inbox/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The inbox settings
+         * @description Needs `inbox.manage`. Whether the list shows the last message (on by default), and the automatic sharing of new chats for every Location (a Location with no rule is `off`).
+         */
+        get: operations["getInboxSettings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/inbox/settings/message-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Show or hide the last message in the list
+         * @description Needs `inbox.manage`. Off, a list row carries no `last_message_preview` at all. A new parameter version.
+         */
+        put: operations["setInboxMessagePreview"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/inbox/auto-assign/{location_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set the automatic sharing of a Location
+         * @description Needs `inbox.manage`. `round_robin` gives each new chat of the Location (at its first message) to the next person in turn who may see the Location and is available, only among `team_id`'s members when given; `off` shares nothing. A chat somebody already has is never taken from them; when nobody can take it, it stays unassigned. Another business's Location or team answers 404.
+         */
+        put: operations["setInboxAutoAssign"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/inbox/availability": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Who is available for the automatic sharing
+         * @description With `inbox.manage` every recorded switch; otherwise only the caller's own. A person not listed is available. `display_name` is the person's sign-in address for a staff caller, or null when none can be read, and always null for a service client (an API integration never receives a person's e-mail address). Read-only, no-store; the names are never logged.
+         */
+        get: operations["listInboxAvailability"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/inbox/availability/{membership_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Switch a person's availability
+         * @description A staff member switches their own with the inbox (`conversations.view`); anyone else's needs `inbox.manage`. An unknown, inactive or other business's Membership answers 404.
+         */
+        put: operations["setInboxAvailability"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/contacts/{id}/conversations": {
         parameters: {
             query?: never;
@@ -1701,7 +2445,7 @@ export interface paths {
         };
         /**
          * The conversations of a Contact
-         * @description Needs `conversations.view` and the Contact visible to the caller. A merged Contact answers 301 to the survivor's list; an erased one 410 during the erasure lag, then 404.
+         * @description Needs `conversations.view` and the Contact visible to the caller. A merged Contact answers 301 to the survivor's list; an erased one 410 during the erasure lag, then 404. A row may carry `last_message_preview` like the inbox list: its text for a staff member who sees the row, the kind only for a service client.
          */
         get: operations["listContactConversations"];
         put?: never;
@@ -1922,7 +2666,11 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete a product nothing uses
+         * @description Needs `deals.manage` for the whole tenant. Erases the product when nothing current uses it. Otherwise 409 `in_use` with `usage`, counts per kind: Open and lost `deals` move; `draft_automations` and `saved_views` are re-pointed; `published_automations` block. A won Deal is history: it keeps the product's name (`product_name`) with the reference set to null. Kinds and counts only, never a name. Another tenant's item or replacement answers 404 like an unknown one. No business event is emitted and no automation starts. 503 `schema_out_of_range` while the database is older than this build.
+         */
+        delete: operations["deleteProduct"];
         options?: never;
         head?: never;
         /**
@@ -1930,6 +2678,46 @@ export interface paths {
          * @description Needs `deals.manage` for the whole tenant and `If-Match` (428 without, 412 when stale). The name, price, currency and active flag change; the SKU does not. Nothing deletes a product: `active: false` deactivates it, so no Deal can newly name it, and the Deals that already name it keep it. Another tenant's product answers like an unknown id (404).
          */
         patch: operations["updateProduct"];
+        trace?: never;
+    };
+    "/v1/products/{id}/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What uses a product
+         * @description Needs `deals.manage` for the whole tenant. The counts `DELETE` and `move-and-delete` work from, kinds and counts only. An empty list: the product can be deleted at once. Another tenant's item answers 404 like an unknown one. Never cached.
+         */
+        get: operations["getProductUsage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/products/{id}/move-and-delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Move everything to another product, then delete this one
+         * @description Needs `deals.manage` for the whole tenant. In one transaction every current record moves to `replacement_id` and the product is erased: Open and lost `deals` move; `draft_automations` and `saved_views` are re-pointed; `published_automations` block. A won Deal is history: it keeps the product's name (`product_name`) with the reference set to null. The replacement is an active product; otherwise 422 `target_invalid`. Refused, with nothing changed: 409 `in_use` with the kinds that never move; 409 `too_many_to_move` above 10,000 records; the product itself as its replacement is 422 `target_invalid`. Kinds and counts only, never a name. Another tenant's item or replacement answers 404 like an unknown one. No business event is emitted and no automation starts. 503 `schema_out_of_range` while the database is older than this build.
+         */
+        post: operations["moveAndDeleteProduct"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/v1/contacts/{id}/deals": {
@@ -1986,7 +2774,11 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete a stage nothing uses
+         * @description Needs `inquiry_settings.manage` for the whole tenant. Erases the stage when nothing current uses it. Otherwise 409 `in_use` with `usage`, counts per kind: `leads` and `ad_result_rules` move; `draft_automations` and `saved_views` are re-pointed; the stage's roles (`initial_stage`, `inactivity_target`) pass to the replacement; `running_bulk_changes` and `published_automations` block. Stage history, finished bulk changes and ad results sent keep the stage's name (`*_label`) with the reference set to null. Each moved lead gets a stage history row with origin `settings_move`, which stage-transition reports skip. Kinds and counts only, never a name. Another tenant's item or replacement answers 404 like an unknown one. No business event is emitted and no automation starts. 503 `schema_out_of_range` while the database is older than this build.
+         */
+        delete: operations["deleteInquiryStage"];
         options?: never;
         head?: never;
         /**
@@ -1994,6 +2786,46 @@ export interface paths {
          * @description Needs `inquiry_settings.manage` and `If-Match` (428 without, 412 when stale). `retired` true retires it (it stays for history).
          */
         patch: operations["updateInquiryStage"];
+        trace?: never;
+    };
+    "/v1/inquiry-stages/{id}/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What uses a stage
+         * @description Needs `inquiry_settings.manage` for the whole tenant. The counts `DELETE` and `move-and-delete` work from, kinds and counts only. An empty list: the stage can be deleted at once. Another tenant's item answers 404 like an unknown one. Never cached.
+         */
+        get: operations["getInquiryStageUsage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/inquiry-stages/{id}/move-and-delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Move everything to another stage, then delete this one
+         * @description Needs `inquiry_settings.manage` for the whole tenant. In one transaction every current record moves to `replacement_id` and the stage is erased: `leads` and `ad_result_rules` move; `draft_automations` and `saved_views` are re-pointed; the stage's roles (`initial_stage`, `inactivity_target`) pass to the replacement; `running_bulk_changes` and `published_automations` block. Stage history, finished bulk changes and ad results sent keep the stage's name (`*_label`) with the reference set to null. Each moved lead gets a stage history row with origin `settings_move`, which stage-transition reports skip. The replacement is live and of the same category (so a move never reopens or closes a lead); otherwise 422 `target_invalid`. Refused, with nothing changed: 409 `in_use` with the kinds that never move; 409 `too_many_to_move` above 10,000 records; the stage itself as its replacement is 422 `target_invalid`. Kinds and counts only, never a name. Another tenant's item or replacement answers 404 like an unknown one. No business event is emitted and no automation starts. 503 `schema_out_of_range` while the database is older than this build.
+         */
+        post: operations["moveAndDeleteInquiryStage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/v1/inquiry-lost-reasons": {
@@ -2030,7 +2862,11 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete a lost reason nothing uses
+         * @description Needs `inquiry_settings.manage` for the whole tenant. Erases the lost reason when nothing current uses it. Otherwise 409 `in_use` with `usage`, counts per kind: `leads` move; `draft_automations` and `saved_views` are re-pointed; `running_bulk_changes` and `published_automations` block. Stage history and finished bulk changes keep the lost reason's name. Kinds and counts only, never a name. Another tenant's item or replacement answers 404 like an unknown one. No business event is emitted and no automation starts. 503 `schema_out_of_range` while the database is older than this build.
+         */
+        delete: operations["deleteInquiryLostReason"];
         options?: never;
         head?: never;
         /**
@@ -2038,6 +2874,46 @@ export interface paths {
          * @description Needs `inquiry_settings.manage` and `If-Match` (428 without, 412 when stale). `retired` true retires it (it stays for history).
          */
         patch: operations["updateInquiryLostReason"];
+        trace?: never;
+    };
+    "/v1/inquiry-lost-reasons/{id}/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What uses a lost reason
+         * @description Needs `inquiry_settings.manage` for the whole tenant. The counts `DELETE` and `move-and-delete` work from, kinds and counts only. An empty list: the lost reason can be deleted at once. Another tenant's item answers 404 like an unknown one. Never cached.
+         */
+        get: operations["getInquiryLostReasonUsage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/inquiry-lost-reasons/{id}/move-and-delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Move everything to another lost reason, then delete this one
+         * @description Needs `inquiry_settings.manage` for the whole tenant. In one transaction every current record moves to `replacement_id` and the lost reason is erased: `leads` move; `draft_automations` and `saved_views` are re-pointed; `running_bulk_changes` and `published_automations` block. Stage history and finished bulk changes keep the lost reason's name. The replacement is a live lost reason; otherwise 422 `target_invalid`. Refused, with nothing changed: 409 `in_use` with the kinds that never move; 409 `too_many_to_move` above 10,000 records; the lost reason itself as its replacement is 422 `target_invalid`. Kinds and counts only, never a name. Another tenant's item or replacement answers 404 like an unknown one. No business event is emitted and no automation starts. 503 `schema_out_of_range` while the database is older than this build.
+         */
+        post: operations["moveAndDeleteInquiryLostReason"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/v1/inquiry-sources": {
@@ -2074,7 +2950,11 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete a source nothing uses
+         * @description Needs `inquiry_settings.manage` for the whole tenant. Erases the source when nothing current uses it. Otherwise 409 `in_use` with `usage`, counts per kind: `draft_automations` and `saved_views` are re-pointed; `published_automations` block. A lead's first touch is written once: it is history and keeps the source's name, so a source used only by first touches is deleted at once. First touches keep the source's name (`source_label`) with the reference set to null. Kinds and counts only, never a name. Another tenant's item or replacement answers 404 like an unknown one. No business event is emitted and no automation starts. 503 `schema_out_of_range` while the database is older than this build.
+         */
+        delete: operations["deleteInquirySource"];
         options?: never;
         head?: never;
         /**
@@ -2082,6 +2962,46 @@ export interface paths {
          * @description Needs `inquiry_settings.manage` and `If-Match` (428 without, 412 when stale). `retired` true retires it (it stays for history).
          */
         patch: operations["updateInquirySource"];
+        trace?: never;
+    };
+    "/v1/inquiry-sources/{id}/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What uses a source
+         * @description Needs `inquiry_settings.manage` for the whole tenant. The counts `DELETE` and `move-and-delete` work from, kinds and counts only. An empty list: the source can be deleted at once. Another tenant's item answers 404 like an unknown one. Never cached.
+         */
+        get: operations["getInquirySourceUsage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/inquiry-sources/{id}/move-and-delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Move everything to another source, then delete this one
+         * @description Needs `inquiry_settings.manage` for the whole tenant. In one transaction every current record moves to `replacement_id` and the source is erased: `draft_automations` and `saved_views` are re-pointed; `published_automations` block. A lead's first touch is written once: it is history and keeps the source's name, so a source used only by first touches is deleted at once. First touches keep the source's name (`source_label`) with the reference set to null. The replacement is a live source; otherwise 422 `target_invalid`. Refused, with nothing changed: 409 `in_use` with the kinds that never move; 409 `too_many_to_move` above 10,000 records; the source itself as its replacement is 422 `target_invalid`. Kinds and counts only, never a name. Another tenant's item or replacement answers 404 like an unknown one. No business event is emitted and no automation starts. 503 `schema_out_of_range` while the database is older than this build.
+         */
+        post: operations["moveAndDeleteInquirySource"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/v1/referrers": {
@@ -2118,7 +3038,11 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete a Referrer nothing uses
+         * @description Needs `inquiry_settings.manage` for the whole tenant. Erases the Referrer when nothing current uses it. Otherwise 409 `in_use` with `usage`, counts per kind: `leads` move (each with a referrer history row, origin `settings_move`); `draft_automations` and `saved_views` are re-pointed; `published_automations` block. The Contact or Company behind the Referrer stays. Referrer history keeps who it was (`contact:<id>` or `company:<id>`), never a name: the name is read live, so erasing that person still removes it. Frozen referral periods keep their ids and amounts. The change feed gets a `referrer` entry with change type `deleted`, the id only. A person Referrer outside the caller's Contact scope answers 404. Kinds and counts only, never a name. Another tenant's item or replacement answers 404 like an unknown one. No business event is emitted and no automation starts. 503 `schema_out_of_range` while the database is older than this build.
+         */
+        delete: operations["deleteReferrer"];
         options?: never;
         head?: never;
         /**
@@ -2126,6 +3050,46 @@ export interface paths {
          * @description Needs `inquiry_settings.manage` and `If-Match` (428 without, 412 when stale). A retired Referrer gets no new credit.
          */
         patch: operations["updateReferrer"];
+        trace?: never;
+    };
+    "/v1/referrers/{id}/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What uses a Referrer
+         * @description Needs `inquiry_settings.manage` for the whole tenant. The counts `DELETE` and `move-and-delete` work from, kinds and counts only. An empty list: the Referrer can be deleted at once. Another tenant's item answers 404 like an unknown one. Never cached.
+         */
+        get: operations["getReferrerUsage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/referrers/{id}/move-and-delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Move everything to another Referrer, then delete this one
+         * @description Needs `inquiry_settings.manage` for the whole tenant. In one transaction every current record moves to `replacement_id` and the Referrer is erased: `leads` move (each with a referrer history row, origin `settings_move`); `draft_automations` and `saved_views` are re-pointed; `published_automations` block. The Contact or Company behind the Referrer stays. Referrer history keeps who it was (`contact:<id>` or `company:<id>`), never a name: the name is read live, so erasing that person still removes it. Frozen referral periods keep their ids and amounts. The change feed gets a `referrer` entry with change type `deleted`, the id only. A person Referrer outside the caller's Contact scope answers 404. The replacement is an active Referrer; otherwise 422 `target_invalid`. Refused, with nothing changed: 409 `in_use` with the kinds that never move; 409 `too_many_to_move` above 10,000 records; the Referrer itself as its replacement is 422 `target_invalid`. Kinds and counts only, never a name. Another tenant's item or replacement answers 404 like an unknown one. No business event is emitted and no automation starts. 503 `schema_out_of_range` while the database is older than this build.
+         */
+        post: operations["moveAndDeleteReferrer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/v1/inquiries/bulk/preview": {
@@ -2367,7 +3331,7 @@ export interface paths {
         put?: never;
         /**
          * Open a read-only operator session from a one-time hand-off code
-         * @description For our own operators only (PADR-102 point 11): the operator console mints a one-time code for one support access the business approved, or one founder look, and opens this CRM in a new window with the code in the URL fragment; the staff client sends it here, so it never appears in a URL the server sees. 201 sets the session cookie: a read-only session of that business that ends when the access or the look ends. Such a session reads only: every write, export and download answers 403 `operator_read_only`. A code works once, for 60 seconds. Every refusal (unknown, used or expired code, an access or look that has ended) is the same 401.
+         * @description For our own operators only: the operator console mints a one-time code for one support access the business approved, or one founder look, and opens this CRM in a new window with the code in the URL fragment; the staff client sends it here, so it never appears in a URL the server sees. 201 sets the session cookie: a read-only session of that business that ends when the access or the look ends. Such a session reads only: every write, export and download answers 403 `operator_read_only`. A code works once, for 60 seconds. Every refusal (unknown, used or expired code, an access or look that has ended) is the same 401.
          */
         post: operations["acceptOperatorHandoff"];
         delete?: never;
@@ -2456,6 +3420,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/memberships/invites/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Cancel a pending invite
+         * @description Needs `members.manage`, signed in as a staff member. `id` is the Membership the invite was for (as the invite answered). Every unused invite of that Membership is erased, so its link answers like an unknown one (401). A person who never joined is removed too, as `PATCH /v1/members/{id}` with `status: removed` does, by the same rules (403 when the caller could not take away a role given meanwhile; 400 `last_admin`). Nothing pending, an unknown id, another tenant's Membership and the caller's own answer the same 404. The address is never logged or audited.
+         */
+        delete: operations["cancelInvite"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/roles": {
         parameters: {
             query?: never;
@@ -2469,7 +3453,75 @@ export interface paths {
          */
         get: operations["listRoles"];
         put?: never;
+        /**
+         * Create a role
+         * @description Needs `roles.manage`. A new role with a name and the permissions it holds (keys of the catalogue). The escalation rule and its mirror: the caller must hold, for the whole tenant, every permission it gives or takes away, and may not change the permissions of a role it holds itself. A refusal is 403 `forbidden`, audited (`access.escalation_denied`), and nothing changes. A change that would leave the tenant with no active staff member holding `roles.manage` and `members.manage` for the whole tenant answers 400 `bad_request` with errors[] code `last_admin`. Another tenant's role, an unknown id and a malformed id answer the same 404. A name already used is 400 `bad_request` with errors[] code `already_exists`; an unknown permission key, errors[] code `unknown`. The name of the Tenant admin system role is reserved (403).
+         */
+        post: operations["createRole"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/roles/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
         post?: never;
+        /**
+         * Delete a role nobody holds
+         * @description Needs `roles.manage`. Erases the role and its permissions when nobody holds it; otherwise 409 `in_use` with `usage`: `members` and `service_clients` move (use `move-and-delete`). The Tenant admin system role answers 409 `built_in`. Kinds and counts only, never a name. Another tenant's role answers 404 like an unknown one. 503 `schema_out_of_range` while the database is older than this build.
+         */
+        delete: operations["deleteRole"];
+        options?: never;
+        head?: never;
+        /**
+         * Rename a role or change what it holds
+         * @description Needs `roles.manage` and `If-Match` with the role's `etag` (428 without, 412 when stale). `name` renames it; `permissions` is the whole new set. The escalation rule and its mirror: the caller must hold, for the whole tenant, every permission it gives or takes away, and may not change the permissions of a role it holds itself. A refusal is 403 `forbidden`, audited (`access.escalation_denied`), and nothing changes. A change that would leave the tenant with no active staff member holding `roles.manage` and `members.manage` for the whole tenant answers 400 `bad_request` with errors[] code `last_admin`. Another tenant's role, an unknown id and a malformed id answer the same 404. The Tenant admin system role answers 409 `built_in`.
+         */
+        patch: operations["updateRole"];
+        trace?: never;
+    };
+    "/v1/roles/{id}/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Who holds a role
+         * @description Needs `roles.manage`. The counts `DELETE` and `move-and-delete` work from: `members` and `service_clients` holding the role, at any scope. Another tenant's role answers 404 like an unknown one. Never cached.
+         */
+        get: operations["getRoleUsage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/roles/{id}/move-and-delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Give every holder another role, then delete this one
+         * @description Needs `roles.manage`. In one transaction every holder gets `replacement_id` in the same scope (with the same end date) and the role is erased with its permissions. For every holder the caller must be able to take this role away and to give the replacement there, never to itself; a service client is never given the Tenant admin role, a role with a field-visibility permission or one a client may not hold. The escalation rule and its mirror: the caller must hold, for the whole tenant, every permission it gives or takes away, and may not change the permissions of a role it holds itself. A refusal is 403 `forbidden`, audited (`access.escalation_denied`), and nothing changes. A change that would leave the tenant with no active staff member holding `roles.manage` and `members.manage` for the whole tenant answers 400 `bad_request` with errors[] code `last_admin`. Another tenant's role, an unknown id and a malformed id answer the same 404. The Tenant admin system role answers 409 `built_in`; the role itself as its replacement 422 `target_invalid`.
+         */
+        post: operations["moveAndDeleteRole"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2570,7 +3622,11 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete a custom field that holds no values
+         * @description Needs `custom_fields.manage` (checked first) and, for a sensitive or health field, its data permission (403 after the 404). a field with no stored values gets the status `purged` at once and is hidden everywhere; its key stays reserved (keys are never reused). A field with stored values answers 409 `in_use` (`stored_values`): move the values (`move-values-and-delete`) or archive it (PATCH `status: archived`); there is no delete with values. A published automation that names it blocks (409 `in_use`, `published_automations`); a draft or a saved view that names it fails closed, as with an archived field. A field another system owns answers 409 `built_in`. Another tenant's field answers 404 like an unknown one.
+         */
+        delete: operations["deleteCustomFieldDefinition"];
         options?: never;
         head?: never;
         /**
@@ -2578,6 +3634,106 @@ export interface paths {
          * @description Needs `custom_fields.manage` (checked before the definition is looked up). Changes `label`, `required`, `filterable`, adds options (`add_options`, placed after the existing ones) or retires them (`retire_option_ids`: a retired option stays listed and stored values keep it, but it cannot be chosen again). A required choice field keeps at least one active option: retiring the last one (also together with `required: true`) answers 400 `bad_request` with errors[] code `invalid_definition`, unless `add_options` in the same request adds one. "Required" is checked when a record is created and when a required value is cleared; existing records are not backfilled. A `sensitive` or `health` definition also needs its data permission (403 otherwise, after the 404 for an unknown id). `status: archived` archives the field, alone in its request; archive is one way (there is no restore), the field stays listed and takes no new values, and its stored values are kept but no longer shown on records. Key, type, record type, classification and permission cannot change: 400 `bad_request` with errors[] code `immutable_field`. An archived field cannot be changed: 400 with errors[] code `field_archived`. `If-Match` is required (428 without, 412 when stale, with the current ETag). Another tenant's definition, an unknown and a malformed id all answer the same 404.
          */
         patch: operations["updateCustomFieldDefinition"];
+        trace?: never;
+    };
+    "/v1/custom-field-definitions/{id}/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What uses a custom field
+         * @description Needs `custom_fields.manage` and the field's data permission. Counts only: `stored_values` (records holding a value), `draft_automations`, `saved_views`, `published_automations`. Never cached.
+         */
+        get: operations["getCustomFieldDefinitionUsage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/custom-field-definitions/{id}/move-values-and-delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Move every stored value into another field, then delete this one
+         * @description Needs `custom_fields.manage` and the data permission of both fields. In one transaction every stored value moves into `replacement_id` (a live field of the same record type and field type, not unique), each option in use mapped through `option_map` (this field's option id to a live option of the replacement; an option in use without a mapping is 400 `option_unmapped`), then this field is purged. Moved records get a new version and an `updated` feed entry with origin `settings_move`; drafts and saved views are re-pointed. Refused, with nothing changed: 409 `in_use` (`records_with_both_fields`, `values_not_valid_there`, `published_automations`); 409 `too_many_to_move` above 10,000 records; 422 `target_invalid` for a replacement of another type, record type, archived, unique, or this field. Another tenant's field answers 404.
+         */
+        post: operations["moveCustomFieldValuesAndDelete"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/custom-field-definitions/{id}/options/{option_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete an option nothing uses
+         * @description Needs `custom_fields.manage` and the field's data permission. An option that no record holds and no automation or saved view names is hidden from every picker and from the settings list; it keeps its label for history and reports. Otherwise 409 `in_use` with counts. The last live option of a required field is 400 `last_live_option`.
+         */
+        delete: operations["deleteCustomFieldOption"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/custom-field-definitions/{id}/options/{option_id}/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What uses an option
+         * @description Needs `custom_fields.manage` and the field's data permission. Counts only. Never cached.
+         */
+        get: operations["getCustomFieldOptionUsage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/custom-field-definitions/{id}/options/{option_id}/move-and-delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Move an option's values to another option, then delete it
+         * @description Needs `custom_fields.manage` and the field's data permission. Every record holding the option gets `replacement_id` (a live option of the same field, not itself: 422 `target_invalid` otherwise), drafts and saved views are re-pointed, then the option is hidden (it keeps its label for history). A published automation naming it blocks (409 `in_use`); 409 `too_many_to_move` above 10,000 records.
+         */
+        post: operations["moveAndDeleteCustomFieldOption"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/v1/custom-field-settings": {
@@ -3676,7 +4832,7 @@ export interface paths {
         put?: never;
         /**
          * Save a filter as a named view
-         * @description Needs that entity type's own view permission (403 without it). Stores a name and a filter spec only; it is never materialized. Every key in `filters` besides `field_id`/`eq`/`gte`/`lte` must be one of that entity type's named built-in filters (an id or a fixed enum value; 400 otherwise, never free text). `field_id`, if given, must resolve to a real field of `entity_type` (400 otherwise) that the CALLER can read (403 `filter_not_permitted`, the same check a write or a sort gets, so an archived field fails closed too) and whose type is one the API allows as a list filter -- `choice`, `number`, `boolean`, `date` or `datetime`, never `text` (400 otherwise). The caller becomes the owner.
+         * @description Needs that entity type's own view permission (403 without it). Stores a name and a filter spec only; it is never materialized. Every key in `filters` besides `field_id`/`eq`/`gte`/`lte` must be one of that entity type's named built-in filters (an id or a fixed enum value; 400 otherwise, never free text). `field_id`, if given, must resolve to a real field of `entity_type` (400 otherwise) that the CALLER can read (403 `filter_not_permitted`, the same check a write or a sort gets, so an archived field fails closed too) and whose type is one the API allows as a list filter -- `choice`, `number`, `boolean`, `date` or `datetime`, never `text` (400 otherwise). The caller becomes the owner. An inbox view (`entity_type: conversation`) may name the list's own filters: `folder` (a folder of `GET /v1/conversations`), `team_id`, `tag_id`, `status` (`open` or `closed`) and `mine`, `unassigned`, `held`, `needs_reply` (`"true"` only); running it is calling `GET /v1/conversations` with them.
          */
         post: operations["createSavedView"];
         delete?: never;
@@ -3737,6 +4893,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/scheduling/resource-types/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete a resource type nothing uses
+         * @description Needs `scheduling.manage` for the whole tenant. Erases the type when nothing current uses it; otherwise 409 `in_use` with `usage`, counts per kind. Its `booking_resources` move to the replacement type, and so do the services limited to it (`service_eligibility`). `draft_automations` and `saved_views` are re-pointed; `published_automations` block. The change feed gets a `resource_type` entry with change type `deleted`, the id only. Kinds and counts only, never a name. Another tenant's item or replacement answers 404 like an unknown one. No business event is emitted and no automation starts. 503 `schema_out_of_range` while the database is older than this build.
+         */
+        delete: operations["deleteResourceType"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/scheduling/resource-types/{id}/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What uses a resource type
+         * @description Needs `scheduling.manage` for the whole tenant. The counts `DELETE` and `move-and-delete` work from, kinds and counts only. Another tenant's item answers 404 like an unknown one. Never cached.
+         */
+        get: operations["getResourceTypeUsage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/scheduling/resource-types/{id}/move-and-delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Move everything to another resource type, then delete this one
+         * @description Needs `scheduling.manage` for the whole tenant. In one transaction every current record moves to `replacement_id` and the type is erased. Its `booking_resources` move to the replacement type, and so do the services limited to it (`service_eligibility`). `draft_automations` and `saved_views` are re-pointed; `published_automations` block. Refused, with nothing changed: 409 `in_use` with the kinds that never move; 409 `too_many_to_move` above 10,000 records; the type itself as its replacement is 422 `target_invalid`. The change feed gets a `resource_type` entry with change type `deleted`, the id only. Kinds and counts only, never a name. Another tenant's item or replacement answers 404 like an unknown one. No business event is emitted and no automation starts. 503 `schema_out_of_range` while the database is older than this build.
+         */
+        post: operations["moveAndDeleteResourceType"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/scheduling/services": {
         parameters: {
             query?: never;
@@ -3775,7 +4991,11 @@ export interface paths {
         get: operations["getBookingService"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete a booking service nothing uses
+         * @description Needs `scheduling.manage` for the whole tenant. Erases the service when nothing current uses it; otherwise 409 `in_use` with `usage`, counts per kind. A booking still to come blocks (`future_bookings`: rebook or cancel it first, so the customer is told). A past or cancelled booking moves (`past_bookings`) and keeps the old service's name in `service_name`. A Unite visit type or fallback that names it blocks (`booking_system`). `draft_automations` and `saved_views` are re-pointed; `published_automations` block. Which resources may do it goes with it. The change feed gets a `booking_service` entry with change type `deleted`, the id only. Kinds and counts only, never a name. Another tenant's item or replacement answers 404 like an unknown one. No business event is emitted and no automation starts. 503 `schema_out_of_range` while the database is older than this build.
+         */
+        delete: operations["deleteBookingService"];
         options?: never;
         head?: never;
         /**
@@ -3783,6 +5003,46 @@ export interface paths {
          * @description Needs `scheduling.manage` for the whole tenant. Needs If-Match.
          */
         patch: operations["updateBookingService"];
+        trace?: never;
+    };
+    "/v1/scheduling/services/{id}/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What uses a booking service
+         * @description Needs `scheduling.manage` for the whole tenant. The counts `DELETE` and `move-and-delete` work from, kinds and counts only. An empty list: the service can be deleted at once. Another tenant's item answers 404 like an unknown one. Never cached.
+         */
+        get: operations["getBookingServiceUsage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/scheduling/services/{id}/move-and-delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Move everything to another booking service, then delete this one
+         * @description Needs `scheduling.manage` for the whole tenant. In one transaction every current record moves to `replacement_id` and the service is erased. A booking still to come blocks (`future_bookings`: rebook or cancel it first, so the customer is told). A past or cancelled booking moves (`past_bookings`) and keeps the old service's name in `service_name`. A Unite visit type or fallback that names it blocks (`booking_system`). `draft_automations` and `saved_views` are re-pointed; `published_automations` block. Which resources may do it goes with it. Refused, with nothing changed: 409 `in_use` with the kinds that never move; 409 `too_many_to_move` above 10,000 records; the service itself as its replacement is 422 `target_invalid`. The change feed gets a `booking_service` entry with change type `deleted`, the id only. Kinds and counts only, never a name. Another tenant's item or replacement answers 404 like an unknown one. No business event is emitted and no automation starts. 503 `schema_out_of_range` while the database is older than this build.
+         */
+        post: operations["moveAndDeleteBookingService"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/v1/scheduling/services/{id}/eligibility": {
@@ -3867,7 +5127,11 @@ export interface paths {
         get: operations["getBookableResource"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete a booking resource nothing uses
+         * @description Needs `scheduling.manage` at the resource's Location (for the whole tenant for a person with no fixed Location). A resource the caller may not see answers 404 like an unknown one; one it sees but may not change, 403. A Location whose bookings belong to an outside system answers 422 `field_owned_by_external_system`. Erases the resource when nothing current uses it; otherwise 409 `in_use` with `usage`, counts per kind. Any booking on it, past ones too, blocks (`future_bookings`, `past_bookings`), and so does a slot hold (`slot_holds`) and a Unite doctor link (`booking_system`): a resource is deleted only when nobody was ever booked on it. The services it may do (`service_eligibility`) pass to the replacement. `draft_automations` and `saved_views` are re-pointed; `published_automations` block. Its working hours, breaks and time off go with it. The change feed gets a `bookable_resource` entry with change type `deleted`, the id only. Kinds and counts only, never a name. Another tenant's item or replacement answers 404 like an unknown one. No business event is emitted and no automation starts. 503 `schema_out_of_range` while the database is older than this build.
+         */
+        delete: operations["deleteBookableResource"];
         options?: never;
         head?: never;
         /**
@@ -3875,6 +5139,46 @@ export interface paths {
          * @description Needs `scheduling.manage` for the resource's Location (the whole tenant when it has none) and If-Match. The Location of a resource never changes. Changing `membership_id` or `no_crm_user` (the link between a person and their Membership) needs `scheduling.manage` for the whole tenant; a Membership that is unknown, removed, not a staff member or another tenant's answers 400 `bad_request` with errors[] code `unknown_reference`; a Membership already linked to another resource answers 400 `already_exists`; linking a resource to the caller's own Membership answers 403; naming a Membership while the result also has `no_crm_user` true answers 400 `link_conflict`. `422 field_owned_by_external_system` when the Location's bookings are kept in an external system (nothing is stored).
          */
         patch: operations["updateBookableResource"];
+        trace?: never;
+    };
+    "/v1/scheduling/resources/{id}/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What uses a booking resource
+         * @description Needs `scheduling.manage` at the resource's Location (for the whole tenant for a person with no fixed Location). A resource the caller may not see answers 404 like an unknown one; one it sees but may not change, 403. The counts `DELETE` and `move-and-delete` work from, kinds and counts only. Never cached.
+         */
+        get: operations["getBookableResourceUsage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/scheduling/resources/{id}/move-and-delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Move everything to another booking resource, then delete this one
+         * @description Needs `scheduling.manage` at the resource's Location (for the whole tenant for a person with no fixed Location). A resource the caller may not see answers 404 like an unknown one; one it sees but may not change, 403. A Location whose bookings belong to an outside system answers 422 `field_owned_by_external_system`. The replacement passes the same check. In one transaction what moves goes to `replacement_id` and the resource is erased. Any booking on it, past ones too, blocks (`future_bookings`, `past_bookings`), and so does a slot hold (`slot_holds`) and a Unite doctor link (`booking_system`): a resource is deleted only when nobody was ever booked on it. The services it may do (`service_eligibility`) pass to the replacement. `draft_automations` and `saved_views` are re-pointed; `published_automations` block. Its working hours, breaks and time off go with it. Refused, with nothing changed: 409 `in_use` with the kinds that never move; 409 `too_many_to_move` above 10,000 records; the resource itself as its replacement is 422 `target_invalid`. The change feed gets a `bookable_resource` entry with change type `deleted`, the id only. Kinds and counts only, never a name. Another tenant's item or replacement answers 404 like an unknown one. No business event is emitted and no automation starts. 503 `schema_out_of_range` while the database is older than this build.
+         */
+        post: operations["moveAndDeleteBookableResource"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/v1/scheduling/resources/{id}/working-hours": {
@@ -5112,7 +6416,7 @@ export interface paths {
         put?: never;
         /**
          * Connect a WhatsApp number (asynchronous)
-         * @description Needs `integrations.manage` for the whole tenant. The key pair (and the number to display) goes to the secret store and nowhere else; a request is queued and answered 202 with its status `pending`. The worker checks the keys with a call scoped to the channel and the account (keys that do not own the channel are `keys_refused`), claims the channel, registers the webhook and records `done` with the connection id, or `failed` with one fixed code (`keys_refused`, `channel_unavailable`, `provider_failed`, `invalid_input`). Poll `GET .../requests/{id}`. Without a secret store or a public base URL the request is refused with 503 `database_unavailable` and nothing is stored.
+         * @description Needs `integrations.manage` for the whole tenant. The key pair (and the number to display) goes to the secret store and nowhere else; a request is queued and answered 202 with its status `pending`. The worker checks the keys with a call scoped to the channel and the account, claims the channel, registers the webhook and records `done` with the connection id, or `failed` with one fixed code. The keys check tells three causes apart: the provider refused the key pair (`keys_refused`); the provider does not know the account or the channel, or the keys see only another channel's or account's templates (`not_found`); the provider could not be reached (timeout, server error, rate limit: `provider_failed`, try again). A later step gives `channel_unavailable` (the channel is already connected), `provider_failed` (the webhook could not be registered) or `invalid_input`. Keys that work but see no template naming the channel are not a failure: the number is saved with `waiting_for_template` true and its channel is not claimed (so it can never block another business's channel); the template sync or health check claims it once a template naming the channel is read with the connection's own keys. A message never confirms a channel. Poll `GET .../requests/{id}`. Without a secret store or a public base URL the request is refused with 503 `database_unavailable` and nothing is stored.
          */
         post: operations["connectWhatsApp"];
         delete?: never;
@@ -5138,7 +6442,11 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Change a connection's Gallabox region
+         * @description Needs `integrations.manage` for the whole tenant (M15-S8). Sets the Gallabox servers the account is on: `ae` (UAE) adds `x-region: AE` to every call to Gallabox from now on, `default` sends none. Only the stored key pair changes; no call to Gallabox is made, so it answers 200 at once with the connection. A removed, unknown, malformed or another tenant's id answers the same 404. Without a secret store it answers 503 `database_unavailable`.
+         */
+        patch: operations["updateWhatsAppConnection"];
         trace?: never;
     };
     "/v1/integrations/whatsapp/connections/{id}/pause": {
@@ -5292,7 +6600,7 @@ export interface paths {
         put?: never;
         /**
          * Set a template's platform category
-         * @description Needs `integrations.manage`. Clears `awaiting_platform_category` on a template the sync registered blocked; the next template sync (queued at once) writes the provider's status and category onto it. A template that is not waiting for its category is refused with 400 and errors[] code `not_awaiting_category`.
+         * @description Needs `integrations.manage`. Optional: the template sync takes a new template's status and category from the provider at once (UTILITY and AUTHENTICATION as transactional, anything else as marketing) and settles a template an earlier sync left awaiting its category the same way. This sets the category in the CRM on any template, at any time, and clears `awaiting_platform_category`; the template sync is queued at once. The effective category stays the stricter of this and the provider's, so a template the provider calls MARKETING is always sent as marketing (one set to transactional is then held as `recategorized_to_marketing`). A change to marketing asks for the customer's opt-in from the next send on; nothing already sent is sent again. Audited (`integration.whatsapp.template_category_set`).
          */
         post: operations["setWhatsAppTemplatePlatformCategory"];
         delete?: never;
@@ -5380,6 +6688,30 @@ export interface paths {
          * @description Needs `integrations.manage`. The Location then sends from no connection; answers the Location with `connection_id: null` (also when it had none).
          */
         delete: operations["unsetWhatsAppLocationConnection"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/integrations/whatsapp/chat-leads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Whether a new WhatsApp chat makes a lead
+         * @description Needs `integrations.view`. On by default: a new chat from a number with no open lead makes a lead, with the source of the website click it matched or "WhatsApp - source unknown"; a number with an open lead gets the chat linked to that lead instead, so there are no duplicates.
+         */
+        get: operations["getWhatsAppChatLeads"];
+        /**
+         * Switch leads from new WhatsApp chats on or off
+         * @description Needs `integrations.manage`. A new parameter version; applies to the next chat. Turning it off never removes a lead.
+         */
+        put: operations["setWhatsAppChatLeads"];
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -5651,6 +6983,86 @@ export interface paths {
          * @description Needs `integrations.manage`. The entry leaves the list and makes no lead; its kept delivery is deleted now (it would be deleted at day 30 anyway). `result` is `dismissed`, or `already_done` when it became a lead or was dismissed in the meantime. Same 404 as the retry. Audited as `lead_webhook.dismissed`.
          */
         post: operations["dismissWebhookLead"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/lead-log": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The lead log
+         * @description Needs `integrations.view`. Every attempt to bring in a lead from a website form, a server form, an incoming webhook, a Meta lead ad or a WhatsApp chat (only chats that made or joined a lead), and hourly counts of attempts that were refused or dropped before they were stored (`kind` `count`). Newest first, by page (`next_cursor`). `from` and `to` are at most 90 days apart; without them the last 7 days. Ids, codes, counts and times only: never a name, a phone, an e-mail or an answer. `lead_id` only when the viewer may see that lead (its Location, and a person under a hold only with `retention_hold.view`), otherwise null; the row is shown either way. History is kept 90 days.
+         */
+        get: operations["listLeadLog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/lead-log/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One entry of the lead log, with what happened and what arrived
+         * @description Needs `integrations.view`. The row with its timeline (received, each processing try with its code, the next try), when the kept body is deleted (`body_kept_until`, 30 days after it came; null once it is gone), the fields that arrived, field by field (never the raw body as one block), and where the lead came from. `values` are shown to every caller who may read the log (`values_shown`), except for a field that points at a restricted (health or sensitive) Inquiry field. A field name that looks like a phone number or an e-mail address is left out and counted in `hidden_fields`. A lead already made shows its field names and where each went; its values are on the lead. Another tenant's entry, an unknown id and a malformed id answer the same 404.
+         */
+        get: operations["getLeadLogEntry"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/lead-log/{id}/send-again": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Process a lead attempt again
+         * @description Needs `integrations.manage`. A website form, a server form, an incoming webhook delivery or a Meta lead that failed or waits is processed once more with the map as it is now. Pressed twice, it is processed once. `result` is `queued`, `already_live` while a try waits or runs, `already_made` when it became a lead (or was dismissed or erased), `body_gone` when its kept body was deleted at day 30 (dismiss it), or `not_allowed` for an entry that cannot be sent again (a count row, a WhatsApp chat). Another tenant's entry, an unknown id and a malformed id answer the same 404. Audited as `lead_log.sent_again`.
+         */
+        post: operations["sendLeadLogEntryAgain"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/lead-log/{id}/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Dismiss a lead attempt
+         * @description Needs `integrations.manage`. The attempt makes no lead; its kept body is deleted now (it would be deleted at day 30 anyway) and a waiting try is dropped. `result` is `dismissed`, or `not_allowed` when it already became a lead, was dismissed, or cannot be dismissed (a count row, a WhatsApp chat). Same 404 as send again. Audited as `lead_log.dismissed`.
+         */
+        post: operations["dismissLeadLogEntry"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6005,7 +7417,7 @@ export interface paths {
         put?: never;
         /**
          * A tap on the website's WhatsApp button (public, no token)
-         * @description Called by the tracking script in the visitor's browser when a marked WhatsApp link is tapped; no token, no session and no cookie. The script made a short code, put it in the WhatsApp message, and sends the code with the visit here without waiting for the answer. The body is JSON sent as `text/plain` (so the browser needs no preflight), at most 16 KiB: `{"code": "XXXXX-XXXXX", "visit": {...}}`, the code being 10 of the signs `0-9` and `A-Z` without I, L, O and U (case ignored, the dash optional), the visit in the shape the forms take. Only the SHA-256 of the code is kept, with the visit cleaned and holding only the names the business keeps, for at most 7 days; the customer's message with that code joins the visit to its chat once. The business comes from the key's website, never from the body. An unknown key, a paused website, another business's key, a key held by more than one business, and a missing or not-allowed `Origin` all answer the same 404 with no CORS headers, before the body is read. An allowed origin gets `Access-Control-Allow-Origin` equal to that origin (never `*`) and `Vary: Origin`. A body that is not such JSON, or a code of another shape, answers 400. A stored tap, a code that is there already, a visit with nothing to keep, and a website that has reached its limits all answer the same 204: the answer never tells whether a code is known. Limits: per source address before the key is read, then 20 taps a minute per source and website (429 with Retry-After); at most 600 taps stored a minute and 20,000 waiting per website (above them nothing is stored, still 204).
+         * @description Called by the tracking script in the visitor's browser when a marked WhatsApp link is tapped; no token, no session and no cookie. The script made a short code, put it in the WhatsApp message, and sends the code with the visit here without waiting for the answer. The body is JSON sent as `text/plain` (so the browser needs no preflight), at most 16 KiB: `{"code": "XXXXX-XXXXX", "visit": {...}}`, the code being 10 of the signs `0-9` and `A-Z` without I, L, O and U (case ignored, the dash optional), the visit in the shape the forms take. Only the SHA-256 of the code is kept, with the visit cleaned and holding only the names the business keeps, for at most 7 days; the customer's message with that code joins the visit to its chat once. The business comes from the key's website, never from the body. An unknown key, a paused website, another business's key, a key held by more than one business, and a missing or not-allowed `Origin` all answer the same 404 with no CORS headers, before the body is read. An allowed origin gets `Access-Control-Allow-Origin` equal to that origin (never `*`) and `Vary: Origin`. A body that is not such JSON, or a code of another shape, answers 400. A stored tap, a code that is there already, a visit with nothing to keep, and a website that has reached its limits all answer the same 204: the answer never tells whether a code is known. Limits: per source address before the key is read, then 20 taps a minute per source and website (429 with Retry-After); at most 600 taps stored a minute and 20,000 waiting per website (above them nothing is stored, still 204). A website in `site_id` mode takes `{"site_id": "<the site's own visitor id>", "visit": {...}}` instead when a WhatsApp link of the business is clicked: the id must match the website's pattern as a whole, else nothing is stored and the answer is still 204. Only the SHA-256 of the website and the id is kept, with the visit, for at most 7 days and at most 3 visits per id; the customer's message that carries the id joins the newest visit recorded before it (2 minutes' grace), once. The same limits apply. A body with both `code` and `site_id`, or a `site_id` for a website in another mode, stores nothing (204).
          */
         post: operations["postWebsiteWhatsappTap"];
         delete?: never;
@@ -6295,6 +7707,26 @@ export interface paths {
          * @description Needs `tracking.manage` tenant-wide (403 before the body is read). The server makes the public key. Each allowed origin is `https://host[:port]` exactly (http only for localhost), at most 20; a refused setting answers 400 with an errors[] entry naming the field.
          */
         post: operations["createTrackingWebsite"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tracking/websites/pattern-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check a website visitor id pattern, and try it on a sample message
+         * @description Needs `tracking.manage` tenant-wide (403 before the body is read), at most 30 a minute per person (429). The pattern language: letters, digits, `_`, `-`, `:` and `\.`; `\b`, `\d`, `\w`; sets of those such as `[0-9a-z_]` (never `[^...]`); counts `{m}`, `{m,n}`, `{m,}` (at most 64) or `?`. Every sign it matches is one of `A-Z a-z 0-9 . _ : -`. No other sign, groups, `|`, `*`, `+`, an unescaped `.`, look-arounds or flags; at most 200 characters; a part of varying length that has another one after it must be followed directly by a fixed part that shares no sign with it; an id is 6 to 100 signs. `valid: false` names the `problem`. With a `sample`, `found` lists the ids in it in the order the inbox tries them (the start, the end, then the rest; at most 3). Nothing sent here is stored or logged. Writes nothing, so it takes no idempotency key.
+         */
+        post: operations["checkTrackingWebsitePattern"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7096,6 +8528,10 @@ export interface components {
             event: "lead_received" | "stage_entered" | "visit_booked" | "visit_attended" | "won";
             /** Format: uuid */
             stage_id: string | null;
+            /** @description Only when the stage was deleted (`stage_id` null): the name it had. */
+            stage_label?: string;
+            /** @description true (only then present) when the stage was deleted. */
+            stage_deleted?: boolean;
             target: string;
             /** @enum {string} */
             state: "waiting" | "sending" | "checking" | "accepted" | "tested" | "refused" | "not_sent" | "unknown";
@@ -7153,7 +8589,14 @@ export interface components {
             id: string;
             version: number;
             warnings: components["schemas"]["TrackingWarning"][];
+            /** @description A website's write only, as `TrackingWebsite.pattern_warnings` after the write. */
+            pattern_warnings?: components["schemas"]["TrackingPatternWarning"][];
         };
+        /**
+         * @description A valid pattern that is weak (a warning, never a refusal): `short_ids` accepts ids of fewer than 8 signs, which can be guessed; `digits_only` accepts an id of digits alone, so a phone or order number in a message may be taken for one.
+         * @enum {string}
+         */
+        TrackingPatternWarning: "short_ids" | "digits_only";
         TrackingWebsite: {
             /** Format: uuid */
             id: string;
@@ -7172,6 +8615,68 @@ export interface components {
             created_at: string;
             /** Format: date-time */
             updated_at: string;
+            whatsapp: components["schemas"]["TrackingWebsiteWhatsapp"];
+            /**
+             * Format: date-time
+             * @description The last WhatsApp click stored for this website (a code or a site id); moves at most once a minute.
+             */
+            last_whatsapp_click_at: string | null;
+            /**
+             * Format: date-time
+             * @description The last chat that matched a click of this website; moves at most once a minute.
+             */
+            last_whatsapp_match_at: string | null;
+            /**
+             * Format: date-time
+             * @description The last click whose id did not match this website's pattern (mode `site_id`; nothing was stored); moves at most once a minute. The setup page warns when it is newer than the last click stored. Never the id.
+             */
+            last_whatsapp_refused_at?: string | null;
+            /** @description What is weak about the saved pattern (empty without one); the setup page shows it under the pattern. */
+            pattern_warnings?: components["schemas"]["TrackingPatternWarning"][];
+        };
+        /** @description How the tracking script treats WhatsApp on this website. `marked` (the default): only links marked `data-crm-whatsapp` get a reference code. `auto`: every WhatsApp link with a phone number (of `numbers` when any are listed) and every `window.open` of one gets the code; share links never change. `site_id`: the website already puts its own visitor id in the message; the script reads it from `site_id` when a WhatsApp link is clicked and changes no link and no text, marked links included. */
+        TrackingWebsiteWhatsapp: {
+            /** @enum {string} */
+            mode: "marked" | "auto" | "site_id";
+            /** @description The business's WhatsApp numbers, digits only with the country code. Empty means any number. */
+            numbers: string[];
+            /** @description Where the site's own visitor id is read, and its pattern. Kept when the mode changes; needed for `site_id`. */
+            site_id: components["schemas"]["TrackingSiteIdPlace"] | null;
+        };
+        TrackingSiteIdPlace: {
+            /**
+             * @description `global`: a page variable such as `tracker.visitorId` (up to five names joined by dots), a text or a function the script calls once with no arguments.
+             * @enum {string}
+             */
+            source: "local_storage" | "session_storage" | "cookie" | "global";
+            /** @example _site_vid */
+            name: string;
+            /**
+             * @description The pattern language of `POST /v1/tracking/websites/pattern-check`.
+             * @example \bv_[0-9a-z]{6,}_[0-9a-z]{1,9}\b
+             */
+            pattern: string;
+        };
+        /** @description What is not sent stays as it is. A refused value answers 400 with an errors[] entry naming `whatsapp.<field>`. */
+        TrackingWebsiteWhatsappWrite: {
+            /** @enum {string} */
+            mode?: "marked" | "auto" | "site_id";
+            numbers?: string[];
+            site_id?: components["schemas"]["TrackingSiteIdPlace"] | null;
+        };
+        TrackingPatternCheck: {
+            pattern: string;
+            /** @description A message to try the pattern on. */
+            sample?: string;
+        };
+        TrackingPatternChecked: {
+            valid: boolean;
+            /** @enum {string|null} */
+            problem: "empty" | "too_long" | "not_allowed" | "bad_set" | "bad_count" | "too_many_parts" | "parts_not_apart" | "too_short" | "too_wide" | null;
+            /** @description The ids in the sample, in the order the inbox tries them; empty without a sample or when refused. */
+            found: string[];
+            /** @description What is weak about a valid pattern (a warning, never a refusal). Left out when the pattern is refused or has nothing to warn about. */
+            warnings?: components["schemas"]["TrackingPatternWarning"][];
         };
         TrackingWebsiteList: {
             data: components["schemas"]["TrackingWebsite"][];
@@ -7185,6 +8690,7 @@ export interface components {
              * @enum {string}
              */
             consent_mode: "immediate" | "wait";
+            whatsapp?: components["schemas"]["TrackingWebsiteWhatsappWrite"];
         };
         TrackingWebsitePatch: {
             /** @example Main website */
@@ -7194,6 +8700,7 @@ export interface components {
             consent_mode?: "immediate" | "wait";
             /** @enum {string} */
             status?: "active" | "paused";
+            whatsapp?: components["schemas"]["TrackingWebsiteWhatsappWrite"];
         };
         TrackingUrlValue: {
             name: string;
@@ -7415,10 +8922,21 @@ export interface components {
             module: string;
             description: string;
         };
+        RoleCreate: {
+            name: string;
+            permissions: string[];
+        };
+        RolePatch: {
+            name?: string;
+            /** @description The whole new set. */
+            permissions?: string[];
+        };
         Role: {
             /** Format: uuid */
             id: string;
             name: string;
+            /** @description What `PATCH /v1/roles/{id}` takes in `If-Match`; it changes with the name and the permissions. */
+            etag?: string;
             permissions: components["schemas"]["Permission"][];
             /** @description Active staff members holding the role (at any scope), each counted once. */
             member_count: number;
@@ -7468,6 +8986,8 @@ export interface components {
             etag: string;
             /** @description The sign-in e-mail (null when none is on file). Never logged, audited or put in a URL. */
             email: string | null;
+            /** @description True while an invite for this person is waiting (not used, not cancelled, not expired), so it can be cancelled with DELETE /v1/memberships/invites/{id}. Always false on the caller's own row. */
+            invite_pending: boolean;
             role_assignments: components["schemas"]["MemberRoleAssignment"][];
         };
         MemberPage: {
@@ -7773,7 +9293,7 @@ export interface components {
         WebhookSubscription: {
             /** @description `resource_type` of the change feed. */
             resource_type: string;
-            /** @description `change_type` of the change feed. A receiver that keeps copies should take `merged`, `erased` and `removed_from_scope` too, or it is never told to delete them. */
+            /** @description `change_type` of the change feed. A receiver that keeps copies should take `merged`, `erased`, `removed_from_scope` and `deleted` too, or it is never told to delete them. `deleted` is a setting a business deleted (a Referrer, a booking service, a booking resource or a resource type), the id only, sent to callers with the type's view permission for the whole tenant. */
             change_types: string[];
         };
         WebhookKey: {
@@ -8384,6 +9904,8 @@ export interface components {
             /** @description Stable snake_case code. Codes are never renamed or reused; new codes are additive, so clients must handle a code they do not know (the list below is the set known to this version). While a tenant is in maintenance, reads work (GET, HEAD, and the search and preview POSTs) and every other request answers 503 `tenant_maintenance` with a Retry-After header in seconds; sign-out, switching tenant and verifying a second factor stay open. */
             code: string;
             detail?: string;
+            /** @description `in_use` and `too_many_to_move` only: what still uses the item, per kind. */
+            usage?: components["schemas"]["UsageCount"][];
             /**
              * Format: uuid
              * @description record_merged only: the surviving record.
@@ -8555,6 +10077,27 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             first_touch: components["schemas"]["InquiryFirstTouch"];
+            /** @description The website's own visitor id the lead came with and the WhatsApp reference code its chat or form used, for staff to look the person up in the other tracker. Only in `GET /v1/inquiries/{id}` read by a person (a staff session); left out of lists, stored replays and answers to API clients, and on an older database. */
+            website_match?: components["schemas"]["WebsiteMatch"] | null;
+            /** @description New or Returning, decided when the lead was made from a chat, a website form or an incoming webhook, inside this business only. null for a lead made before it existed or another way. Present exactly where `website_match` is. */
+            returning?: components["schemas"]["LeadReturning"] | null;
+        };
+        WebsiteMatch: {
+            /** @description The website's own visitor id (6 to 100 signs). */
+            site_visitor_id: string | null;
+            whatsapp_ref: string | null;
+        };
+        LeadReturning: {
+            /**
+             * @description `known_number`: the phone already belonged to a Contact of this business. `same_visitor`: the phone was new, but the website visitor was seen on an earlier lead or chat (a hint, never a merge). `new`: neither.
+             * @enum {string}
+             */
+            kind: "new" | "known_number" | "same_visitor";
+            /**
+             * Format: uuid
+             * @description The earlier lead of the same website visitor (only with `same_visitor`). null when there is none, when the caller may not see that lead, or when it was erased.
+             */
+            same_visitor_lead_id: string | null;
         };
         InquiryPage: {
             data: components["schemas"]["Inquiry"][];
@@ -8574,8 +10117,23 @@ export interface components {
             id: string;
             /** Format: uuid */
             from_stage_id: string | null;
-            /** Format: uuid */
-            to_stage_id: string;
+            /**
+             * Format: uuid
+             * @description Null once the stage was deleted; `to_stage_label` then keeps its name.
+             */
+            to_stage_id: string | null;
+            /** @description A deleted stage's name, only when from_stage_id is null because of it. */
+            from_stage_label?: string;
+            /** @description A deleted stage's name, only when to_stage_id is null. */
+            to_stage_label?: string;
+            /** @description A deleted lost reason's name, only when lost_reason_id is null because of it. */
+            lost_reason_label?: string;
+            /** @description true (only then present) when the from stage was deleted: show `from_stage_label` as deleted. */
+            from_stage_deleted?: boolean;
+            /** @description true (only then present) when the to stage was deleted. */
+            to_stage_deleted?: boolean;
+            /** @description true (only then present) when the lost reason was deleted. */
+            lost_reason_deleted?: boolean;
             /** @enum {string} */
             outcome: "open" | "won" | "lost";
             /** @enum {string|null} */
@@ -8818,6 +10376,10 @@ export interface components {
             /** Format: uuid */
             inquiry_id: string | null;
             first_touch: components["schemas"]["ConversationFirstTouch"];
+            /** @description As on the lead. Only in `GET /v1/conversations/{id}` read by a person who may read the thread's message bodies at its Location; left out of lists, stored replays and answers to API clients, and on an older database. */
+            website_match?: components["schemas"]["WebsiteMatch"] | null;
+            /** @description The New / Returning label of the chat's lead (null when it has none, or when the caller may not see that lead). Present exactly where `website_match` is. */
+            returning?: components["schemas"]["LeadReturning"] | null;
             flagged_for_staff: boolean;
             /** @enum {string} */
             status: "open" | "closed";
@@ -8831,6 +10393,16 @@ export interface components {
              * @description The staff member the thread is assigned to.
              */
             assignee_membership_id?: string | null;
+            /**
+             * Format: uuid
+             * @description The team the thread is given to. In lists; left out on an older database.
+             */
+            assignee_team_id?: string | null;
+            /** @description The caller pinned it. In lists, for a staff member; left out on an older database. */
+            pinned?: boolean;
+            /** @description The chat tags it carries. In lists; left out on an older database. */
+            tag_ids?: string[];
+            last_message_preview?: components["schemas"]["ConversationLastMessagePreview"];
             /** Format: date-time */
             last_message_at?: string | null;
             /** @enum {string|null} */
@@ -8847,6 +10419,341 @@ export interface components {
             contact_display_name?: string;
             /** @description The click-to-WhatsApp ad's headline, on the read of one conversation only; omitted without `conversations.manage` in the thread's Location or when there is none. */
             referral_headline?: string;
+        };
+        /** @description The last message by arrival, in lists only (the read of one thread has none); left out when the business switched the preview off, when the thread has no message, and on an older database. `text` (its first 120 characters on one line) only for a text, for every staff member who sees the row; a service client (an API integration) gets the kind only, never the text. A photo, voice note or file is its kind, never a file's name. Read live, never stored. */
+        ConversationLastMessagePreview: {
+            /** @enum {string} */
+            kind: "text" | "photo" | "voice" | "audio" | "video" | "file" | "sticker" | "location" | "contact" | "other";
+            text?: string;
+        };
+        ConversationCounts: {
+            unassigned: number;
+            mine: number;
+            mentions: number;
+            pinned: number;
+            open: number;
+            resolved: number;
+            /** @description A count equal to this means this many or more. */
+            cap: number;
+        };
+        ConversationTag: {
+            /** Format: uuid */
+            id: string;
+            label: string;
+            /** @description Retired: cannot be added any more; stays on the threads that carry it. */
+            retired: boolean;
+        };
+        ConversationTagList: {
+            data: components["schemas"]["ConversationTag"][];
+        };
+        ConversationTagCreate: {
+            label: string;
+        };
+        ConversationTagUpdate: {
+            label?: string;
+            retired?: boolean;
+        };
+        ConversationTagIds: {
+            data: string[];
+        };
+        Team: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            version: number;
+            member_ids: string[];
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        ConversationAssignable: {
+            people: {
+                /** Format: uuid */
+                id: string;
+                display_name: string | null;
+            }[];
+            teams: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+            }[];
+            /** @description True when the business has more active staff than the 500 checked, so the list may be incomplete. */
+            truncated?: boolean;
+        };
+        /** @description A staff note. `body` is given to a staff member only (never to a service client or an operator's support view). */
+        ConversationNote: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            conversation_id: string;
+            /** Format: uuid */
+            author_membership_id: string;
+            body?: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            edited_at: string | null;
+            mention_ids: string[];
+            /** @description On a note naming the caller: true while they have not read it. */
+            mention_unread?: boolean;
+        };
+        ConversationNotePage: {
+            data: components["schemas"]["ConversationNote"][];
+            next_cursor: string | null;
+        };
+        ConversationNoteNew: {
+            body: string;
+            mention_ids?: string[];
+        };
+        ConversationNoteEdit: {
+            body: string;
+        };
+        ConversationNoteId: {
+            /** Format: uuid */
+            id: string;
+        };
+        /** @description A stored upload, not sent yet. Never the file's name. */
+        ConversationAttachment: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            conversation_id: string;
+            /** @enum {string} */
+            kind: "image" | "video" | "audio" | "document";
+            mime: string;
+            bytes: number;
+            /** Format: date-time */
+            created_at: string;
+        };
+        /** @description An AI answer for the staff member who asked. Never stored, never sent to the customer. */
+        AiAnswer: {
+            text: string;
+            /** @enum {string} */
+            provider: "anthropic" | "openai" | "gemini" | "openrouter";
+            model: string;
+        };
+        AiSummaryRequest: {
+            /** @description BCP 47; default `en`. */
+            language?: string;
+        } | null;
+        AiAssistRequest: {
+            /** @enum {string} */
+            instruction: "rewrite" | "shorten" | "translate" | "friendlier" | "formal" | "fix";
+            text: string;
+            /** @description BCP 47; needed for `translate`. */
+            language?: string;
+        };
+        /** @description A saved key. Never the key itself. */
+        AiKeyState: {
+            last4: string;
+            /** @enum {string} */
+            status: "ok" | "invalid" | "unchecked";
+            check_code: string | null;
+            /** Format: date-time */
+            checked_at: string | null;
+            /** Format: date-time */
+            saved_at: string;
+        };
+        AiKeyNew: {
+            key: string;
+            /** @constant */
+            accept_disclosure: true;
+        };
+        AiKeySaved: {
+            /** @enum {string} */
+            provider: "anthropic" | "openai" | "gemini" | "openrouter";
+            last4: string;
+            /** @enum {string} */
+            status: "ok" | "invalid" | "unchecked";
+            check_code: string | null;
+            /** Format: date-time */
+            checked_at: string | null;
+            /** Format: date-time */
+            saved_at: string;
+            /** @description How many models the provider listed with the key; null when the check did not pass. */
+            models: number | null;
+        };
+        AiModelList: {
+            /** @enum {string} */
+            provider: "anthropic" | "openai" | "gemini" | "openrouter";
+            models: {
+                id: string;
+                name: string | null;
+            }[];
+        };
+        AiJobChange: {
+            /** @enum {string} */
+            provider: "anthropic" | "openai" | "gemini" | "openrouter";
+            model: string;
+            enabled: boolean;
+        };
+        AiJob: {
+            /** @enum {string} */
+            job: "summary" | "reply_draft" | "assist" | "auto_reply";
+            /** @enum {string|null} */
+            provider: "anthropic" | "openai" | "gemini" | "openrouter" | null;
+            model: string | null;
+            enabled: boolean;
+            model_listed: boolean | null;
+            warnings: string[];
+        };
+        AiSettings: {
+            ai_enabled: boolean;
+            disclosure: boolean;
+            disclosure_text: string | null;
+            auto_reply_enabled: boolean;
+            /** @enum {string} */
+            auto_reply_when: "unassigned" | "always";
+            /** @enum {string} */
+            hours_mode: "always" | "within" | "outside";
+            hours_start: number;
+            hours_end: number;
+            hours_days: number[];
+            reply_cap_per_hour: number;
+            reply_cap_per_day: number;
+            reply_max_length: number;
+            instructions: string;
+            knowledge: string;
+            link_hosts: string[];
+            allowed_emails: string[];
+            urgent_words: string[];
+            urgent_include_defaults: boolean;
+            handoff_words: string[];
+            handoff_include_defaults: boolean;
+            forbidden_words: string[];
+            /** @description 0 until the first save. */
+            version: number;
+            /** Format: date-time */
+            changed_at: string | null;
+        };
+        AiSettingsChange: {
+            ai_enabled?: boolean;
+            disclosure?: boolean;
+            disclosure_text?: string | null;
+            auto_reply_enabled?: boolean;
+            /** @enum {string} */
+            auto_reply_when?: "unassigned" | "always";
+            /** @enum {string} */
+            hours_mode?: "always" | "within" | "outside";
+            hours_start?: number;
+            hours_end?: number;
+            hours_days?: number[];
+            reply_cap_per_hour?: number;
+            reply_cap_per_day?: number;
+            reply_max_length?: number;
+            instructions?: string;
+            knowledge?: string;
+            link_hosts?: string[];
+            allowed_emails?: string[];
+            urgent_words?: string[];
+            urgent_include_defaults?: boolean;
+            handoff_words?: string[];
+            handoff_include_defaults?: boolean;
+            forbidden_words?: string[];
+        };
+        AiSettingsSaved: {
+            settings: components["schemas"]["AiSettings"];
+            warnings: string[];
+        };
+        AiSetup: {
+            /** @description The operator's platform-wide AI switch. */
+            platform_enabled: boolean;
+            providers: {
+                /** @enum {string} */
+                provider: "anthropic" | "openai" | "gemini" | "openrouter";
+                /** @description Whether the operator has this provider switched on. */
+                allowed: boolean;
+                key: components["schemas"]["AiKeyState"] | null;
+            }[];
+            jobs: components["schemas"]["AiJob"][];
+            settings: components["schemas"]["AiSettings"];
+            warnings: string[];
+        };
+        QuickReply: {
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: uuid
+             * @description Null for every Location.
+             */
+            location_id: string | null;
+            shortcut: string;
+            body: string;
+            version: number;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        QuickReplyList: {
+            data: components["schemas"]["QuickReply"][];
+        };
+        QuickReplyNew: {
+            shortcut: string;
+            body: string;
+            location_id?: string | null;
+        };
+        QuickReplyChange: {
+            shortcut?: string;
+            body?: string;
+            location_id?: string | null;
+        };
+        TeamList: {
+            data: components["schemas"]["Team"][];
+        };
+        TeamName: {
+            name: string;
+        };
+        AutoAssignRule: {
+            /** Format: uuid */
+            location_id: string;
+            /** @enum {string} */
+            mode: "off" | "round_robin";
+            /** Format: uuid */
+            team_id: string | null;
+        };
+        AutoAssignRuleSet: {
+            /** @enum {string} */
+            mode: "off" | "round_robin";
+            team_id?: string | null;
+        };
+        InboxSettings: {
+            message_preview: boolean;
+            auto_assign: components["schemas"]["AutoAssignRule"][];
+        };
+        InboxPreviewSet: {
+            message_preview: boolean;
+        };
+        AgentAvailability: {
+            /** Format: uuid */
+            membership_id: string;
+            available: boolean;
+            /** @description In `GET /v1/inbox/availability` only: the person's sign-in address for a staff caller, null for a service client or when none can be read. */
+            display_name?: string | null;
+        };
+        AgentAvailabilityList: {
+            data: components["schemas"]["AgentAvailability"][];
+        };
+        AgentAvailabilitySet: {
+            available: boolean;
+        };
+        ConversationSearchRequest: {
+            /** @description The words; at least the platform's minimum length (3 unless changed). */
+            text: string;
+            /** @default 50 */
+            limit: number;
+            cursor?: string;
+        };
+        ConversationSearchHit: {
+            conversation: components["schemas"]["Conversation"];
+            matched_on: ("name" | "phone" | "message")[];
+            /** @description A staff member's message match only. */
+            snippet?: string;
+        };
+        ConversationSearchPage: {
+            data: components["schemas"]["ConversationSearchHit"][];
+            next_cursor: string | null;
         };
         ConversationPage: {
             data: components["schemas"]["Conversation"][];
@@ -8872,6 +10779,26 @@ export interface components {
              * @enum {string}
              */
             delivery_status?: "queued" | "accepted" | "sent" | "delivered" | "read" | "failed";
+            /** @description Why a failed staff reply failed, as a code: `delivery_failed` (WhatsApp failed it after the provider took it; see `delivery_failure_code`), `expired`, or the send path's refusal code. Given only with `delivery_status` `failed`. */
+            delivery_error?: string;
+            /** @description WhatsApp's error code for a failed staff reply, when the provider sent one (for example 131047: more than 24 hours since the person's last message; 132000: the template's variables do not match). Codes only, never the provider's text. Given only with `delivery_status` `failed`. */
+            delivery_failure_code?: number;
+            /**
+             * @description What a received message that is not text was (a photo, a voice note, a file, a button reply...), or what a staff reply with a file sent (`image`, `video`, `audio`, `document`). Omitted for text and for messages received before this was kept.
+             * @enum {string}
+             */
+            content_kind?: "image" | "voice" | "audio" | "video" | "document" | "sticker" | "location" | "contacts" | "reply";
+            /** @description The name of a file the customer sent. The customer's words: given with the same rule as `body`, and cleared by an erasure. Given only with `content_kind`. */
+            attachment_name?: string | null;
+            /**
+             * @description The saved photo, voice note, video or file: `pending` (being fetched), `stored` (fetch it from `GET /v1/conversations/{id}/messages/{messageId}/media`), `failed` (it could not be loaded) or `too_big` (over 16 MB). Null for a kind without a file and after an erasure. Same visibility rule as `body`.
+             * @enum {string|null}
+             */
+            media_status?: "pending" | "stored" | "failed" | "too_big" | null;
+            /** @description The stored file's type, with `media_status` `stored`; otherwise null. Same visibility rule as `body`. */
+            media_mime?: string | null;
+            /** @description True for a message the business's AI assistant sent by itself (an automatic reply or its holding reply): the "Sent by AI" mark. Omitted for every other message. */
+            sent_by_ai?: boolean;
         };
         MessageStubPage: {
             data: components["schemas"]["ConversationMessage"][];
@@ -8892,6 +10819,27 @@ export interface components {
                 language: string;
                 /** @enum {string} */
                 category: "transactional" | "marketing";
+                /**
+                 * @description WhatsApp's own category of the template.
+                 * @enum {string}
+                 */
+                meta_category?: "UTILITY" | "MARKETING" | "AUTHENTICATION";
+                /** @description The template's body text, each variable written `{{name}}` as the provider names it (for example `{{variable_1}}`). The business's own text. Omitted until the template sync has read the template. */
+                body?: string;
+                /** @description The body's variable names without braces, in order of first use. A reply sends one non-empty value for each in `body_values`, keyed by these names. Given with `body`. */
+                variables?: string[];
+                /**
+                 * @description The template's header. Given with `body`.
+                 * @enum {string}
+                 */
+                header?: "none" | "text" | "image" | "video" | "document" | "other";
+                /** @description A sample template the provider made, not the business. Given with `body`. */
+                sample?: boolean;
+                /**
+                 * @description What a reply cannot fill yet: a header file (`media_header`), a variable in the header (`header_variable`), a button that needs a value (`buttons`) or another layout such as a carousel (`layout`). A reply with such a template is refused with `template_not_supported`. Omitted when a reply can send it.
+                 * @enum {string}
+                 */
+                unsupported?: "media_header" | "header_variable" | "buttons" | "layout";
             }[];
         };
         Deal: {
@@ -8919,6 +10867,8 @@ export interface components {
              * @description The one product this Deal names, or null.
              */
             product_id: string | null;
+            /** @description A deleted product's name, kept on a won Deal whose `product_id` was set to null by the delete. Null whenever `product_id` is set (a reopened Deal given another product), and null otherwise. */
+            product_name?: string | null;
             custom_fields: {
                 [key: string]: unknown;
             };
@@ -9195,6 +11145,62 @@ export interface components {
             /** @description IANA time zone, for example Asia/Kolkata. */
             time_zone: string;
         };
+        LocationPatch: {
+            name?: string;
+            /** @description IANA time zone, for example Asia/Dubai. */
+            time_zone?: string;
+        };
+        /** @description One kind of record that uses an item being deleted. Counts only, never a name. */
+        UsageCount: {
+            /** @description A snake_case code: contacts, leads, future_bookings, published_automations, ... */
+            kind: string;
+            count: number;
+            /**
+             * @description `move`: move-and-delete moves them; `remove`: they go with the item; `block`: change them first.
+             * @enum {string}
+             */
+            action: "move" | "remove" | "block";
+        };
+        SettingUsage: {
+            usage: components["schemas"]["UsageCount"][];
+        };
+        SettingMoveAndDelete: {
+            /** @description The item of the same kind that takes this one's place. */
+            replacement_id: string;
+        };
+        SettingMoved: {
+            moved: components["schemas"]["UsageCount"][];
+            removed: components["schemas"]["UsageCount"][];
+        };
+        SettingMovedOnly: {
+            moved: components["schemas"]["UsageCount"][];
+        };
+        CustomFieldMoveValues: {
+            replacement_id: string;
+            /** @description A choice field only - this field's option id to a live option id of the replacement. */
+            option_map?: {
+                [key: string]: string;
+            };
+        };
+        LocationUsage: {
+            usage: components["schemas"]["UsageCount"][];
+        };
+        LocationMoveAndDelete: {
+            /** Format: uuid */
+            replacement_location_id: string;
+            /** @description Give the access rights held only at the deleted Location again at the replacement. */
+            grant_same_access?: boolean;
+        };
+        LocationMoved: {
+            moved: components["schemas"]["UsageCount"][];
+            removed: components["schemas"]["UsageCount"][];
+            /** @description How many access rights were given again at the replacement. */
+            regranted: number;
+        };
+        WorkflowDeleted: {
+            /** @description Waiting runs ended with reason workflow_deleted. */
+            ended_runs: number;
+        };
         LocationPage: {
             data: components["schemas"]["Location"][];
             next_cursor: string | null;
@@ -9212,7 +11218,7 @@ export interface components {
             /** Format: date-time */
             occurred_at: string;
             /** @enum {string} */
-            origin: "user" | "integration" | "automation" | "assistant" | "sync" | "system" | "restore" | "migration" | "import" | "parameter_change";
+            origin: "user" | "integration" | "automation" | "assistant" | "sync" | "system" | "restore" | "migration" | "import" | "parameter_change" | "settings_move";
             /**
              * Format: uuid
              * @description Only on `merged` entries. The id of the record that lives on; null when it is not known or not visible to the client.
@@ -10155,6 +12161,13 @@ export interface components {
             checklist_confirmed: number;
             checklist_total: number;
             checklist_complete: boolean;
+            /** @description True while the number is saved but its channel is not confirmed: no template naming the channel has been read with the connection's own keys yet. Add one approved template in Gallabox; the next template sync or health check confirms the channel. Messages are received meanwhile. Absent from older servers. */
+            waiting_for_template?: boolean;
+            /**
+             * @description The Gallabox servers the account is on (M15-S8). `ae` (UAE) sends Gallabox's `x-region: AE` header on every call; `default` sends none. A connection made before this field reads `default`. Absent from older servers.
+             * @enum {string}
+             */
+            region?: "default" | "ae";
         };
         WhatsAppConnectionList: {
             data: components["schemas"]["WhatsAppConnection"][];
@@ -10221,6 +12234,13 @@ export interface components {
             checklist_confirmed: number;
             checklist_total: number;
             checklist_complete: boolean;
+            /** @description True while the number is saved but its channel is not confirmed: no template naming the channel has been read with the connection's own keys yet. Add one approved template in Gallabox; the next template sync or health check confirms the channel. Messages are received meanwhile. Absent from older servers. */
+            waiting_for_template?: boolean;
+            /**
+             * @description The Gallabox servers the account is on (M15-S8). `ae` (UAE) sends Gallabox's `x-region: AE` header on every call; `default` sends none. A connection made before this field reads `default`. Absent from older servers.
+             * @enum {string}
+             */
+            region?: "default" | "ae";
             checklist: components["schemas"]["WhatsAppChecklistEntry"][];
             latest_request: components["schemas"]["WhatsAppConnectionRequest"] | null;
         };
@@ -10283,6 +12303,16 @@ export interface components {
             api_key: string;
             api_secret: string;
             display_phone: string;
+            /**
+             * @description The Gallabox servers the account is on (M15-S8). Choose `ae` only if Gallabox said the account is on its UAE servers: every call then carries `x-region: AE`, the keys check included. Stored with the key pair.
+             * @default default
+             * @enum {string}
+             */
+            region: "default" | "ae";
+        };
+        WhatsAppConnectionPatch: {
+            /** @enum {string} */
+            region: "default" | "ae";
         };
         WhatsAppTemplate: {
             /** Format: uuid */
@@ -10347,6 +12377,10 @@ export interface components {
                 afternoon: components["schemas"]["WhatsAppWindowRange"];
                 evening: components["schemas"]["WhatsAppWindowRange"];
             };
+        };
+        WhatsAppChatLeads: {
+            /** @description A new chat from a number with no open lead makes a lead (on by default). */
+            make_leads: boolean;
         };
         WhatsAppContactTime: {
             /** @enum {string} */
@@ -10831,6 +12865,8 @@ export interface components {
             label: string;
             /** @description Retired: cannot be added any more; stays on the people who carry it. */
             retired: boolean;
+            /** @description How many Contacts carry it; only with `include_counts`. */
+            contact_count?: number;
         };
         ContactTagDefinitionList: {
             data: components["schemas"]["ContactTagDefinition"][];
@@ -11067,6 +13103,87 @@ export interface components {
             /** @enum {string} */
             result: "queued" | "already_queued" | "already_done" | "dismissed";
         };
+        /** @enum {string} */
+        LeadLogSourceKind: "website_form" | "server_form" | "incoming_webhook" | "meta_lead_ad" | "whatsapp";
+        /** @enum {string} */
+        LeadLogResult: "lead_made" | "lead_linked" | "processing" | "waiting" | "failed" | "refused" | "spam" | "erased" | "dismissed";
+        LeadLogRow: {
+            /** @description The inbox id of an attempt; an opaque id for a count row. */
+            id: string;
+            /** @enum {string} */
+            kind: "attempt" | "count";
+            /** Format: date-time */
+            at: string;
+            source: {
+                kind: components["schemas"]["LeadLogSourceKind"];
+                id: string | null;
+                name: string | null;
+            };
+            result: components["schemas"]["LeadLogResult"];
+            /** @description A code, never free text. */
+            reason: string | null;
+            /** @enum {string|null} */
+            step: "received" | "matching" | "creating" | "mapping" | "provider" | null;
+            /** @description 1 for an attempt. */
+            count: number;
+            lead_id: string | null;
+            customer_new: boolean | null;
+            can_send_again: boolean;
+            can_dismiss: boolean;
+        };
+        LeadLogPage: {
+            data: components["schemas"]["LeadLogRow"][];
+            next_cursor: string | null;
+            /** Format: date-time */
+            as_of: string;
+        };
+        LeadLogDetail: {
+            row: components["schemas"]["LeadLogRow"];
+            timeline: {
+                /** Format: date-time */
+                at: string;
+                step: string;
+                code: string | null;
+            }[];
+            /** Format: date-time */
+            next_try_at: string | null;
+            /** Format: date-time */
+            body_kept_until: string | null;
+            fields: {
+                name: string;
+                placed_as: string | null;
+                reason: string | null;
+                value: string | null;
+            }[];
+            hidden_fields: number;
+            values_shown: boolean;
+            attribution: {
+                utm_source: string | null;
+                utm_medium: string | null;
+                utm_campaign: string | null;
+                utm_term: string | null;
+                utm_content: string | null;
+                /** @description The names of the click ids only, never their values. */
+                click_ids: string[];
+                campaign_name: string | null;
+                ad_set_name: string | null;
+                ad_name: string | null;
+                /** @description The ad campaign id a made lead keeps (a Meta lead ad or an ad chat). No campaign name is kept, so campaign_name stays null when only the id is known. */
+                campaign_id: string | null;
+                /** @description The ad set id a made lead keeps. */
+                ad_set_id: string | null;
+                /** @description The ad id a made lead keeps. */
+                ad_id: string | null;
+            };
+        };
+        LeadLogSendAgain: {
+            /** @enum {string} */
+            result: "queued" | "already_live" | "already_made" | "body_gone" | "not_allowed";
+        };
+        LeadLogDismiss: {
+            /** @enum {string} */
+            result: "dismissed" | "not_allowed";
+        };
         /** @description A secret of the source, without its value. */
         LeadSourceSecret: {
             /** Format: uuid */
@@ -11265,6 +13382,19 @@ export interface components {
             values: string[];
             /** @description The click id names the business keeps. */
             clicks: string[];
+            whatsapp?: components["schemas"]["WebsiteTrackingWhatsapp"];
+        };
+        /** @description How the script treats WhatsApp links. A script that does not know this part behaves as `marked`. `site_id.pattern` is the checked pattern as JavaScript reads it (counts closed); the script tests the id it read against `^(?:pattern)$`. */
+        WebsiteTrackingWhatsapp: {
+            /** @enum {string} */
+            mode: "marked" | "auto" | "site_id";
+            numbers: string[];
+            site_id: {
+                /** @enum {string} */
+                source: "local_storage" | "session_storage" | "cookie" | "global";
+                name: string;
+                pattern: string;
+            } | null;
         };
         PublicFormAccepted: {
             /** @enum {string} */
@@ -12040,6 +14170,41 @@ export interface operations {
             500: components["responses"]["Problem"];
         };
     };
+    deleteWorkflow: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowDeleted"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
     renameWorkflow: {
         parameters: {
             query?: never;
@@ -12559,6 +14724,8 @@ export interface operations {
             /** @description The Location */
             200: {
                 headers: {
+                    /** @description The value a `PATCH` sends in `If-Match` (M15-DEL1). */
+                    ETag?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -12571,6 +14738,154 @@ export interface operations {
             404: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
+        };
+    };
+    deleteLocation: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    updateLocation: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/merge-patch+json": components["schemas"]["LocationPatch"];
+                "application/json": components["schemas"]["LocationPatch"];
+            };
+        };
+        responses: {
+            /** @description The Location as changed */
+            200: {
+                headers: {
+                    /** @description The new value for the next `If-Match`. */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Location"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            412: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            428: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    getLocationUsage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The counts per kind */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocationUsage"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    moveAndDeleteLocation: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocationMoveAndDelete"];
+            };
+        };
+        responses: {
+            /** @description Moved and deleted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocationMoved"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
         };
     };
     listChanges: {
@@ -12607,6 +14922,8 @@ export interface operations {
         parameters: {
             query?: {
                 include_retired?: boolean;
+                /** @description Adds `contact_count` to each tag (for the tags screen); needs `contacts.manage` for the whole tenant. */
+                include_counts?: boolean;
             };
             header?: never;
             path?: never;
@@ -12703,6 +15020,108 @@ export interface operations {
             422: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
+        };
+    };
+    deleteContactTag: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    getContactTagUsage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The counts per kind */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingUsage"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    moveAndDeleteContactTag: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SettingMoveAndDelete"];
+            };
+        };
+        responses: {
+            /** @description Moved and deleted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingMoved"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
         };
     };
     listContacts: {
@@ -14471,6 +16890,9 @@ export interface operations {
                 unassigned?: boolean;
                 held?: boolean;
                 needs_reply?: boolean;
+                folder?: "unassigned" | "mine" | "mentions" | "pinned" | "open" | "resolved";
+                team_id?: string;
+                tag_id?: string;
             };
             header?: never;
             path?: never;
@@ -14704,6 +17126,35 @@ export interface operations {
             500: components["responses"]["Problem"];
         };
     };
+    getConversationMessageMedia: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                messageId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file's bytes. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
     assignConversation: {
         parameters: {
             query?: never;
@@ -14722,7 +17173,8 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    membership_id: string;
+                    membership_id?: string;
+                    team_id?: string;
                 };
             };
         };
@@ -14815,6 +17267,8 @@ export interface operations {
                     body_values?: {
                         [key: string]: string;
                     };
+                    /** @description A photo or file the caller uploaded for this chat (`POST .../attachments`); `text` is then its caption (at most 1024 characters, none for audio: 400 `caption_not_allowed`). Sent only inside the 24-hour window, like a text. Another person's or an unknown upload is 404. */
+                    attachment_id?: string;
                 };
             };
         };
@@ -14837,6 +17291,234 @@ export interface operations {
             422: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
+        };
+    };
+    listConversationNotes: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of notes. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationNotePage"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    createConversationNote: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConversationNoteNew"];
+            };
+        };
+        responses: {
+            /** @description The new note's id. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationNoteId"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    editConversationNote: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+                note_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConversationNoteEdit"];
+            };
+        };
+        responses: {
+            /** @description The note's id. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationNoteId"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    deleteConversationNote: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+                note_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    markConversationMentionsRead: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Read. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    uploadConversationAttachment: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": string;
+            };
+        };
+        responses: {
+            /** @description The stored upload. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationAttachment"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            413: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
         };
     };
     listConversationTemplates: {
@@ -14992,6 +17674,1203 @@ export interface operations {
             410: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
+        };
+    };
+    searchConversations: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConversationSearchRequest"];
+            };
+        };
+        responses: {
+            /** @description A page of matching threads. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationSearchPage"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    getConversationCounts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The counts. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationCounts"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    listConversationAssignable: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The people and teams. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationAssignable"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    pinConversation: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Pinned. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    unpinConversation: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Unpinned. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    addTagToConversation: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+                tag_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The thread's tags after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationTagIds"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    removeTagFromConversation: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+                tag_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The thread's tags after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationTagIds"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    listConversationTags: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The tags. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationTagList"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    createConversationTag: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConversationTagCreate"];
+            };
+        };
+        responses: {
+            /** @description The new tag. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationTag"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    updateConversationTag: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConversationTagUpdate"];
+            };
+        };
+        responses: {
+            /** @description The tag. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationTag"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    aiConversationSummary: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["AiSummaryRequest"];
+            };
+        };
+        responses: {
+            /** @description The summary. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiAnswer"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    aiConversationReplyDraft: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description The suggested reply. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiAnswer"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    aiConversationAssist: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AiAssistRequest"];
+            };
+        };
+        responses: {
+            /** @description The changed text. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiAnswer"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    getAiSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The AI set-up. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiSetup"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    changeAiSettings: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AiSettingsChange"];
+            };
+        };
+        responses: {
+            /** @description The settings and their warnings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiSettingsSaved"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    saveAiKey: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+            };
+            path: {
+                provider: "anthropic" | "openai" | "gemini" | "openrouter";
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AiKeyNew"];
+            };
+        };
+        responses: {
+            /** @description The saved key (last 4 characters and the check). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiKeySaved"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    removeAiKey: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                provider: "anthropic" | "openai" | "gemini" | "openrouter";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    listAiModels: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider: "anthropic" | "openai" | "gemini" | "openrouter";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The models. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiModelList"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    saveAiJob: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                job: "summary" | "reply_draft" | "assist" | "auto_reply";
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AiJobChange"];
+            };
+        };
+        responses: {
+            /** @description The job's set-up and its warnings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiJob"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    listQuickReplies: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The quick replies, by shortcut. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuickReplyList"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    createQuickReply: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QuickReplyNew"];
+            };
+        };
+        responses: {
+            /** @description The new quick reply. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuickReply"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    updateQuickReply: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QuickReplyChange"];
+            };
+        };
+        responses: {
+            /** @description The quick reply. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuickReply"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    deleteQuickReply: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    fetchMediaLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file's bytes. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    listTeams: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The teams. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamList"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    createTeam: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TeamName"];
+            };
+        };
+        responses: {
+            /** @description The new team. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Team"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    renameTeam: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TeamName"];
+            };
+        };
+        responses: {
+            /** @description The team. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Team"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    deleteTeam: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    addTeamMember: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+                membership_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The team. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Team"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    removeTeamMember: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+                membership_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The team. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Team"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    getInboxSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The settings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboxSettings"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    setInboxMessagePreview: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InboxPreviewSet"];
+            };
+        };
+        responses: {
+            /** @description The settings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboxSettings"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    setInboxAutoAssign: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                location_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AutoAssignRuleSet"];
+            };
+        };
+        responses: {
+            /** @description The rule. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutoAssignRule"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    listInboxAvailability: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The switches. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentAvailabilityList"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    setInboxAvailability: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                membership_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentAvailabilitySet"];
+            };
+        };
+        responses: {
+            /** @description The switch. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentAvailability"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
         };
     };
     listContactConversations: {
@@ -15554,6 +19433,40 @@ export interface operations {
             500: components["responses"]["Problem"];
         };
     };
+    deleteProduct: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
     updateProduct: {
         parameters: {
             query?: never;
@@ -15594,6 +19507,74 @@ export interface operations {
             428: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
+        };
+    };
+    getProductUsage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The counts per kind */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingUsage"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    moveAndDeleteProduct: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SettingMoveAndDelete"];
+            };
+        };
+        responses: {
+            /** @description Moved and deleted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingMoved"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
         };
     };
     listContactDeals: {
@@ -15714,6 +19695,40 @@ export interface operations {
             500: components["responses"]["Problem"];
         };
     };
+    deleteInquiryStage: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
     updateInquiryStage: {
         parameters: {
             query?: never;
@@ -15765,6 +19780,74 @@ export interface operations {
             428: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
+        };
+    };
+    getInquiryStageUsage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The counts per kind */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingUsage"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    moveAndDeleteInquiryStage: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SettingMoveAndDelete"];
+            };
+        };
+        responses: {
+            /** @description Moved and deleted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingMoved"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
         };
     };
     listInquiryLostReasons: {
@@ -15836,6 +19919,40 @@ export interface operations {
             500: components["responses"]["Problem"];
         };
     };
+    deleteInquiryLostReason: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
     updateInquiryLostReason: {
         parameters: {
             query?: never;
@@ -15880,6 +19997,74 @@ export interface operations {
             428: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
+        };
+    };
+    getInquiryLostReasonUsage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The counts per kind */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingUsage"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    moveAndDeleteInquiryLostReason: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SettingMoveAndDelete"];
+            };
+        };
+        responses: {
+            /** @description Moved and deleted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingMoved"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
         };
     };
     listInquirySources: {
@@ -15953,6 +20138,40 @@ export interface operations {
             500: components["responses"]["Problem"];
         };
     };
+    deleteInquirySource: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
     updateInquirySource: {
         parameters: {
             query?: never;
@@ -15997,6 +20216,74 @@ export interface operations {
             428: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
+        };
+    };
+    getInquirySourceUsage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The counts per kind */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingUsage"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    moveAndDeleteInquirySource: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SettingMoveAndDelete"];
+            };
+        };
+        responses: {
+            /** @description Moved and deleted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingMoved"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
         };
     };
     listReferrers: {
@@ -16072,6 +20359,40 @@ export interface operations {
             500: components["responses"]["Problem"];
         };
     };
+    deleteReferrer: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
     updateReferrer: {
         parameters: {
             query?: never;
@@ -16116,6 +20437,74 @@ export interface operations {
             428: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
+        };
+    };
+    getReferrerUsage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The counts per kind */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingUsage"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    moveAndDeleteReferrer: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SettingMoveAndDelete"];
+            };
+        };
+        responses: {
+            /** @description Moved and deleted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingMoved"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
         };
     };
     previewInquiryBulk: {
@@ -16670,6 +21059,37 @@ export interface operations {
             500: components["responses"]["Problem"];
         };
     };
+    cancelInvite: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Cancelled. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
     listRoles: {
         parameters: {
             query?: never;
@@ -16692,6 +21112,183 @@ export interface operations {
             403: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
+        };
+    };
+    createRole: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoleCreate"];
+            };
+        };
+        responses: {
+            /** @description The new role. The ETag header is its `etag`. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Role"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    deleteRole: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    updateRole: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RolePatch"];
+            };
+        };
+        responses: {
+            /** @description The role as it is now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Role"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            412: components["responses"]["Problem"];
+            428: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    getRoleUsage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The counts per kind */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingUsage"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    moveAndDeleteRole: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SettingMoveAndDelete"];
+            };
+        };
+        responses: {
+            /** @description Moved and deleted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingMoved"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
         };
     };
     setRoleFieldVisibility: {
@@ -16871,6 +21468,40 @@ export interface operations {
             500: components["responses"]["Problem"];
         };
     };
+    deleteCustomFieldDefinition: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Purged. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
     updateCustomFieldDefinition: {
         parameters: {
             query?: never;
@@ -16913,6 +21544,179 @@ export interface operations {
             428: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
+        };
+    };
+    getCustomFieldDefinitionUsage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The counts per kind */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingUsage"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    moveCustomFieldValuesAndDelete: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CustomFieldMoveValues"];
+            };
+        };
+        responses: {
+            /** @description Moved and deleted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingMovedOnly"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    deleteCustomFieldOption: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+                option_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    getCustomFieldOptionUsage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                option_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The counts per kind */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingUsage"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    moveAndDeleteCustomFieldOption: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+                option_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SettingMoveAndDelete"];
+            };
+        };
+        responses: {
+            /** @description Moved and deleted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingMovedOnly"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
         };
     };
     getCustomFieldSettings: {
@@ -19165,6 +23969,108 @@ export interface operations {
             500: components["responses"]["Problem"];
         };
     };
+    deleteResourceType: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    getResourceTypeUsage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The counts per kind */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingUsage"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    moveAndDeleteResourceType: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SettingMoveAndDelete"];
+            };
+        };
+        responses: {
+            /** @description Moved and deleted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingMoved"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
     listBookingServices: {
         parameters: {
             query?: {
@@ -19262,6 +24168,40 @@ export interface operations {
             500: components["responses"]["Problem"];
         };
     };
+    deleteBookingService: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
     updateBookingService: {
         parameters: {
             query?: never;
@@ -19305,6 +24245,74 @@ export interface operations {
             428: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
+        };
+    };
+    getBookingServiceUsage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The counts per kind */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingUsage"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    moveAndDeleteBookingService: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SettingMoveAndDelete"];
+            };
+        };
+        responses: {
+            /** @description Moved and deleted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingMoved"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
         };
     };
     listServiceEligibility: {
@@ -19512,6 +24520,40 @@ export interface operations {
             500: components["responses"]["Problem"];
         };
     };
+    deleteBookableResource: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
     updateBookableResource: {
         parameters: {
             query?: never;
@@ -19555,6 +24597,74 @@ export interface operations {
             428: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
+        };
+    };
+    getBookableResourceUsage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The counts per kind */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingUsage"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    moveAndDeleteBookableResource: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SettingMoveAndDelete"];
+            };
+        };
+        responses: {
+            /** @description Moved and deleted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingMoved"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
         };
     };
     listResourceWorkingHours: {
@@ -22025,6 +27135,46 @@ export interface operations {
             500: components["responses"]["Problem"];
         };
     };
+    updateWhatsAppConnection: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WhatsAppConnectionPatch"];
+            };
+        };
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WhatsAppConnection"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
     pauseWhatsAppConnection: {
         parameters: {
             query?: never;
@@ -22456,6 +27606,68 @@ export interface operations {
             401: components["responses"]["Problem"];
             403: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    getWhatsAppChatLeads: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    /** @description What the caller may do here, `GET, PUT` (with `integrations.manage`) or `GET`. */
+                    Allow?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WhatsAppChatLeads"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    setWhatsAppChatLeads: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WhatsAppChatLeads"];
+            };
+        };
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WhatsAppChatLeads"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
             409: components["responses"]["Problem"];
             422: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
@@ -22961,6 +28173,142 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WebhookLeadAction"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    listLeadLog: {
+        parameters: {
+            query?: {
+                source_kind?: components["schemas"]["LeadLogSourceKind"];
+                source_id?: string;
+                result?: components["schemas"]["LeadLogResult"];
+                from?: string;
+                to?: string;
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of the log. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LeadLogPage"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    getLeadLogEntry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The `id` of a row of the log. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LeadLogDetail"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    sendLeadLogEntryAgain: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description The `id` of a row of the log. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What was done. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LeadLogSendAgain"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    dismissLeadLogEntry: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description The `id` of a row of the log. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What was done. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LeadLogDismiss"];
                 };
             };
             400: components["responses"]["Problem"];
@@ -24411,6 +29759,38 @@ export interface operations {
             403: components["responses"]["Problem"];
             409: components["responses"]["Problem"];
             422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    checkTrackingWebsitePattern: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrackingPatternCheck"];
+            };
+        };
+        responses: {
+            /** @description The answer, also when the pattern is refused. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrackingPatternChecked"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
         };

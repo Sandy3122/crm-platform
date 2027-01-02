@@ -30,6 +30,16 @@ const TIER_PERMISSIONS: Record<Exclude<Classification, 'normal'>, string[]> = {
   health: ['health_data.view', 'clinical_record.view'],
 };
 
+/**
+ * The health tier's permissions, which also show a chat's message bodies (the one list: the conversation module's
+ * `bodiesVisibleTo` and the AI set-up's business-wide check both read it).
+ */
+export const MESSAGE_BODY_PERMISSIONS: readonly string[] = TIER_PERMISSIONS.health;
+
+/** Whether the grants show message bodies at every Location of the business (a grant for the whole business). */
+export const messageBodiesEverywhere = (grants: Grants): boolean =>
+  MESSAGE_BODY_PERMISSIONS.some((p) => grants.has(p));
+
 /** Every tier there is, so a caller can ask whether a viewer's reach is narrower than the whole of it. */
 export const ALL_TIERS: readonly Classification[] = ['normal', 'sensitive', 'health'];
 

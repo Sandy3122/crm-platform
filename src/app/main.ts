@@ -38,7 +38,8 @@ const identity = config.identity
       keys: config.identity,
       mailer,
       // an event code only: never the address or the code
-      onMailFailure: () => log.error('identity.mail_failed', { error_code: 'mail_failed' }),
+      onMailFailure: (mailCode) =>
+        log.error('identity.mail_failed', { error_code: 'mail_failed', cause_code: mailCode }),
     })
   : undefined;
 // M11-15 (PADR-021): self-serve signup, served with the same keys and mailer as sign-in (a listed country without a
@@ -50,7 +51,8 @@ const signup = config.identity
       mailer,
       keys: config.identity,
       settings: signupSettings(config),
-      onMailFailure: () => log.error('signup.mail_failed', { error_code: 'mail_failed' }),
+      onMailFailure: (mailCode) =>
+        log.error('signup.mail_failed', { error_code: 'mail_failed', cause_code: mailCode }),
       onCapReached: signupCapAlert(log, new MetricsRegistry(), systemClock),
       onProvisionFailure: (tenantId) =>
         log.error('signup.provision_failed', {

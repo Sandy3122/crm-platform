@@ -69,6 +69,7 @@ import {
 } from './inactivity.ts';
 import { leadForViewer } from './lead-access.ts';
 import { liveAnswer, liveReadTimeout, NOT_MODIFIED, startLiveRead, stoppedAs503 } from './live-read.ts';
+import { leadMarksFor } from './returning.ts';
 import {
   createLostReason,
   createSource,
@@ -152,6 +153,21 @@ const inquirySchema = {
         first_touch_at: { type: ['string', 'null'] },
       },
     },
+    // M15-S7 (PADR-105): left out on schema 107
+    website_match: {
+      type: ['object', 'null'],
+      properties: {
+        site_visitor_id: { type: ['string', 'null'] },
+        whatsapp_ref: { type: ['string', 'null'] },
+      },
+    },
+    returning: {
+      type: ['object', 'null'],
+      properties: {
+        kind: { type: 'string' },
+        same_visitor_lead_id: { type: ['string', 'null'] },
+      },
+    },
   },
 } as const;
 
@@ -214,7 +230,15 @@ const stageChangeSchema = {
   properties: {
     id: { type: 'string' },
     from_stage_id: { type: ['string', 'null'] },
-    to_stage_id: { type: 'string' },
+    to_stage_id: { type: ['string', 'null'] },
+    // PADR-107: a deleted stage's or lost reason's name, only on a row whose reference is empty
+    from_stage_label: { type: 'string' },
+    to_stage_label: { type: 'string' },
+    lost_reason_label: { type: 'string' },
+    // M15-DEL3: true where the reference is empty because the item was deleted (show the label as "<label> (deleted)")
+    from_stage_deleted: { type: 'boolean' },
+    to_stage_deleted: { type: 'boolean' },
+    lost_reason_deleted: { type: 'boolean' },
     outcome: { type: 'string' },
     outcome_reason: { type: ['string', 'null'] },
     lost_reason_id: { type: ['string', 'null'] },
@@ -222,6 +246,9 @@ const stageChangeSchema = {
     changed_at: { type: 'string' },
   },
 } as const;
+/** a history reference emptied by a settings delete: no id, the name kept (undefined on an older database: not deleted) */
+const deletedRef = (id: string | null, label: string | null | undefined) =>
+  id === null && typeof label === 'string';
 const linkSchema = {
   type: 'object',
   required: ['inquiry_id', 'booking_attendee_id', 'method', 'changed'],
@@ -346,10 +373,28 @@ export function registerInquiryRoutes(
     if ((await listStages(p.tx)).length === 0) await ensureInquirySetup(ctxOf(req, p), undefined, inactivity);
   }
 
-  async function present(p: PipelineContext, defs: FieldDefinition[], rows: InquiryRecord[]) {
+  /**
+   * `withMarks` (M15-S7, review M5): the website marks and the New / Returning label, only for the read of ONE Lead by a person
+   * (never a list, a stored answer or an API client); a reader of the Lead sees its first-touch details, these with them.
+   */
+  async function present(
+    p: PipelineContext,
+    defs: FieldDefinition[],
+    rows: InquiryRecord[],
+    withMarks = false,
+  ) {
     const grants = await p.access.grants();
     const catalogue = await catalogueFor(p.tx, permissions, 'inquiry');
     const byId = new Map(defs.map((d) => [d.id, d.key]));
+    // M15-S7: the website marks and the New / Returning label (the earlier lead's id only when this reader may see it)
+    const marks =
+      withMarks && p.principal.kind === 'membership'
+        ? await leadMarksFor(
+            p.tx,
+            grants,
+            rows.map((r) => r.id),
+          )
+        : undefined;
     return rows.map((r) => ({
       id: r.id,
       contact_id: r.contactId,
@@ -383,10 +428,17 @@ export function registerInquiryRoutes(
         wa_source_type: r.firstTouch.waSourceType,
         first_touch_at: iso(r.firstTouch.firstTouchAt),
       },
+      ...(marks
+        ? {
+            website_match: marks.get(r.id)?.website_match ?? null,
+            returning: marks.get(r.id)?.returning ?? null,
+          }
+        : {}),
     }));
   }
+  /** the read of one Lead (`GET /v1/inquiries/{id}`): the only answer with the website marks and the label */
   const presentOne = async (p: PipelineContext, rec: InquiryRecord) =>
-    (await present(p, await listFieldDefinitions(p.tx, 'inquiry'), [rec]))[0];
+    (await present(p, await listFieldDefinitions(p.tx, 'inquiry'), [rec], true))[0];
 
   /** The caller's custom values by field key -> by definition id; an unknown key is refused without echoing it. */
   function customByDefinition(defs: FieldDefinition[], given: Record<string, unknown> | undefined) {
@@ -1191,6 +1243,12 @@ export function registerInquiryRoutes(
             id: h.id,
             from_stage_id: h.fromStageId,
             to_stage_id: h.toStageId,
+            ...(h.fromStageLabel !== null ? { from_stage_label: h.fromStageLabel } : {}),
+            ...(h.toStageLabel !== null ? { to_stage_label: h.toStageLabel } : {}),
+            ...(h.lostReasonLabel !== null ? { lost_reason_label: h.lostReasonLabel } : {}),
+            ...(deletedRef(h.fromStageId, h.fromStageLabel) ? { from_stage_deleted: true } : {}),
+            ...(deletedRef(h.toStageId, h.toStageLabel) ? { to_stage_deleted: true } : {}),
+            ...(deletedRef(h.lostReasonId, h.lostReasonLabel) ? { lost_reason_deleted: true } : {}),
             outcome: h.outcome,
             outcome_reason: h.outcomeReason,
             lost_reason_id: h.lostReasonId,

@@ -119,7 +119,7 @@ export interface UniteAlerts {
 export interface UniteDeps {
   clock: Clock;
   /** production: the HTTP client for the connection; tests: the simulator */
-  apiFor(conn: UniteConnectionRef, tenantId?: string): UniteApi;
+  apiFor(conn: UniteConnectionRef, tenantId?: string): UniteApi | Promise<UniteApi>;
   applier: SyncApplier;
   alerts?: UniteAlerts;
   /** M3-09: true while the connection has a write pending or submitting (writes outrank polls) */
@@ -533,10 +533,12 @@ export function unitePollKind(deps: UniteDeps): WorkKind {
       const range = windowRange(c.window.kind, now, c.timeZone);
       let snapshot: UniteAppointment[];
       try {
+        const got = deps.apiFor(conn, ctx.item.tenantId);
         snapshot = await readComplete(
           ctx,
           deps,
-          deps.apiFor(conn, ctx.item.tenantId),
+          // never `await` a client itself: a proxied one would be taken for a promise
+          got instanceof Promise ? await got : got,
           conn.id,
           c.binding.clinicId,
           range.from,

@@ -5,10 +5,11 @@ import { ApiError, problemMessage } from '@/api/errors';
 import { entityLabel, label } from '@/nav/labels';
 import { lower, num, t } from '@/records/t';
 
-// The person who writes to the clinic. A tenant can rename it through the words seam (nav/labels.ts), so no sentence
-// below writes it by hand: it comes in as a placeholder (records/words.test.ts keeps it so).
-export const patientWord = (): string => label({ id: 'inbox.word.patient', message: 'patient' });
-export const patientsWord = (): string => label({ id: 'inbox.word.patients', message: 'patients' });
+// The person who writes to the business. A tenant can rename it through the words seam (nav/labels.ts), so no sentence
+// below writes it by hand: it comes in as a placeholder (records/words.test.ts keeps it so). The default is "customer"
+// (owner, 2027-01-01: one CRM for every business); the ids stay, so a tenant's own word keeps working.
+export const patientWord = (): string => label({ id: 'inbox.word.patient', message: 'customer' });
+export const patientsWord = (): string => label({ id: 'inbox.word.patients', message: 'customers' });
 /** The same word at the start of a sentence or a title. */
 export const upperFirst = (word: string): string =>
   word.charAt(0).toLocaleUpperCase(i18n.locale || undefined) + word.slice(1);
@@ -32,6 +33,53 @@ export const detachedWords = (): string =>
 
 /** What to do after a message did not reach the person. */
 export const failedNextWords = (): string => t('inbox.delivery.failed.next', 'Try again or send a template.');
+
+/**
+ * M15-TPL-SEND: why WhatsApp failed a send, in plain words, from its error code (Meta's Cloud API error codes, which
+ * Gallabox passes on in its failed-status event). An unknown code is shown as its number, so staff can still look it up.
+ */
+const WA_FAILURES: Record<number, [string, string]> = {
+  131047: [
+    'inbox.failure.131047',
+    'WhatsApp refused: more than 24 hours since their last message. Send a template.',
+  ],
+  470: [
+    'inbox.failure.131047',
+    'WhatsApp refused: more than 24 hours since their last message. Send a template.',
+  ],
+  132000: ['inbox.failure.132000', 'WhatsApp refused: the template variables do not match.'],
+  132012: ['inbox.failure.132000', 'WhatsApp refused: the template variables do not match.'],
+  131008: ['inbox.failure.131008', 'WhatsApp refused: a value the template needs is missing.'],
+  131009: ['inbox.failure.131009', 'WhatsApp refused: a value in the message is not valid.'],
+  132001: ['inbox.failure.132001', 'WhatsApp refused: this template does not exist in this language.'],
+  132015: ['inbox.failure.132015', 'WhatsApp refused: this template is paused.'],
+  132016: ['inbox.failure.132016', 'WhatsApp refused: this template is disabled.'],
+  131026: [
+    'inbox.failure.131026',
+    'WhatsApp could not deliver it to this number (no WhatsApp, or an old app).',
+  ],
+  131049: [
+    'inbox.failure.131049',
+    'WhatsApp held back this marketing message to protect the number. Try later.',
+  ],
+  131050: ['inbox.failure.131050', 'WhatsApp refused: they stopped marketing messages from this business.'],
+  131056: [
+    'inbox.failure.131056',
+    'WhatsApp refused: too many messages to this number in a short time. Try later.',
+  ],
+  131042: ['inbox.failure.131042', 'WhatsApp refused: a payment problem on the WhatsApp Business account.'],
+};
+
+export function failureWords(errorCode: string | undefined, waCode: number | undefined): string {
+  const known = waCode !== undefined ? WA_FAILURES[waCode] : undefined;
+  if (known) return t(known[0], known[1]);
+  if (waCode !== undefined)
+    return t('inbox.failure.code', 'WhatsApp refused it (error {code}).', { code: String(waCode) });
+  if (errorCode === 'expired')
+    return t('inbox.failure.expired', 'It waited too long to be sent and was dropped.');
+  if (errorCode === 'delivery_failed') return t('inbox.failure.delivery', 'WhatsApp did not deliver it.');
+  return '';
+}
 
 /** "{count} new message(s)" for the polite announcement of messages that arrived while the thread was open. */
 export const newMessagesWords = (count: number): string =>
@@ -79,13 +127,24 @@ export function refusalWords(error: unknown, opts: { detached?: boolean } = {}):
         'This {patient} opted out of marketing messages, so this template cannot be sent. Pick another.',
         { patient: patientWord() },
       );
+    case 'template_not_supported':
+      return t(
+        'inbox.refusal.template_not_supported',
+        'This template needs a header file or values this screen cannot fill yet. Pick another.',
+      );
     case 'template_not_sendable':
       return t(
         'inbox.refusal.template_not_sendable',
         'This template cannot be sent right now. Pick another.',
       );
     case 'no_connection':
-      return t('inbox.refusal.no_connection', 'WhatsApp is not connected for this conversation.');
+      // M15-IB: the usual cause is a Location with no number chosen under Integrations > WhatsApp; a thread moved to a
+      // Location that sends from another number than the one the person wrote to is refused the same way
+      return t(
+        'inbox.refusal.no_connection',
+        'This Location has no WhatsApp number chosen for sending, or it sends from another number than the one this {patient} wrote to. Ask an admin to choose the number in Integrations > WhatsApp, under "Which number each Location sends from".',
+        { patient: patientWord() },
+      );
     case 'recipient_mismatch':
       return t(
         'inbox.refusal.recipient_mismatch',
@@ -97,6 +156,21 @@ export function refusalWords(error: unknown, opts: { detached?: boolean } = {}):
         'inbox.refusal.assignee_cannot_view',
         'That person cannot see conversations at this location, so it cannot be assigned to them.',
       );
+    // M15-IX: teams, chat tags and sharing
+    case 'not_a_team_member':
+      return t(
+        'inbox.refusal.not_a_team_member',
+        'That person is not in this team. Add them to the team first.',
+      );
+    case 'already_used':
+      return t('inbox.refusal.already_used', 'That name is already used. Pick another.');
+    case 'in_use':
+      return t(
+        'inbox.refusal.team_in_use',
+        'Automatic sharing at a Location uses this team. Choose another team there first.',
+      );
+    case 'retired':
+      return t('inbox.refusal.retired', 'That tag is retired and cannot be added any more.');
     case 'contact_does_not_use_number':
       return t(
         'inbox.refusal.contact_does_not_use_number',
@@ -115,10 +189,53 @@ export function refusalWords(error: unknown, opts: { detached?: boolean } = {}):
       // a thread whose person was erased or detached cannot be reopened: it has words of its own
       if (opts.detached) return detachedWords();
       return t('inbox.refusal.conversation_closed', 'This conversation is resolved. Reopen it first.');
+    // M15-IX group B: notes, mentions and files
+    case 'mention_cannot_view':
+      return t(
+        'inbox.refusal.mention_cannot_view',
+        'Someone you mentioned cannot see conversations at this location. Remove that mention and try again.',
+      );
+    case 'type_not_allowed':
+      return fileWords('type_not_allowed');
+    case 'type_mismatch':
+      return t(
+        'inbox.refusal.type_mismatch',
+        'This file is not what its type says. Check the file and try again.',
+      );
+    case 'too_big':
+      return fileWords('too_big');
+    case 'caption_not_allowed':
+      return t(
+        'inbox.refusal.caption_not_allowed',
+        'An audio file cannot have a caption. Clear the text and send again.',
+      );
+    case 'empty':
+      return fileWords('empty');
     default:
+      // 413 is a file past the largest size the server reads
+      if (error.status === 413) return fileWords('too_big');
+      if (error.status === 503 && error.code === 'schema_out_of_range') return notYetWords();
       return problemMessage(error);
   }
 }
+
+/** Why a file cannot be sent, in words (the quick check before an upload and the server's own refusal say the same). */
+export function fileWords(code: 'type_not_allowed' | 'too_big' | 'empty'): string {
+  if (code === 'too_big')
+    return t(
+      'inbox.refusal.too_big',
+      'This file is too big. Photos can be up to 5 MB, other files up to 16 MB.',
+    );
+  if (code === 'empty') return t('inbox.refusal.empty_file', 'This file is empty.');
+  return t(
+    'inbox.refusal.type_not_allowed',
+    'This type of file cannot be sent. Photos (JPEG, PNG), video, audio, PDF and Office documents can.',
+  );
+}
+
+/** The feature's data is not set up yet on this server (a rolling update): calm words, not an error. */
+export const notYetWords = (): string =>
+  t('inbox.notYet', 'This is not available yet. It will be after the next update.');
 
 /** A refusal of "Link to a lead" in words: the lead is the customer's own, open, and the caller may see it. */
 export function linkRefusalWords(error: unknown): string {

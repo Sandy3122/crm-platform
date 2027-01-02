@@ -16,10 +16,13 @@ import type { Outcome, WorkRegistry } from '../work/index.ts';
 import { HOSTED_FORM_ID, loadFormMap, recordUnmapped, withoutRestrictedValues } from './form-map-store.ts';
 import { applyFormMap, type FormAnswer, type FormCheckbox } from './form-mapping.ts';
 import { readFormAnswers } from './hosted-submission.ts';
+import { placementOf, recordLeadOutcome } from './lead-outcome.ts';
 import type { LeadIntakePort } from './port.ts';
 import { moveClickAnswers, readVisitEnvelope, type StoredVisit, toLeadVisit } from './visit-envelope.ts';
 
 export const HOSTED_EVENT_TYPE = 'form.submitted';
+/** M15-L2 (PADR-106): a server-side `POST /v1/form-submissions`, told apart in the lead log; processing never reads the event type */
+export const SERVER_FORM_EVENT_TYPE = 'form.submitted.server';
 const SUBMISSION_ID = /^[A-Za-z0-9_-]{8,100}$/;
 /** from this attempt of the processing item on, the lead is made without its visit */
 export const VISIT_LAST_ATTEMPT = 2;
@@ -139,11 +142,20 @@ export async function processHostedEntry(
   // Contact) or were refused for an erased person: the separate copy goes in the same transaction (review M3, H1).
   await tx.db.deleteFrom('inbound.hosted_submission').where('inbox_id', '=', entry.id).execute();
   // counted on the entry (ids and a code only, isolation review M3)
-  await tx.db
-    .updateTable('inbound.inbox')
-    .set({ lead_outcome: result.outcome })
-    .where('id', '=', entry.id)
-    .execute();
+  // M15-L1: the lead it made, whether the customer was new and where each field went (names only), for the lead log
+  await recordLeadOutcome(tx, entry.id, {
+    outcome: result.outcome,
+    ...(result.outcome === 'created'
+      ? {
+          inquiryId: result.inquiryId,
+          contactNew: result.newContact,
+          placement: placementOf(map, clicks.answers, read.checkboxes, [
+            ...intake.unmapped,
+            ...(result.unmapped ?? []),
+          ]),
+        }
+      : {}),
+  });
   // as for a Meta lead: raw values only with a Contact; an erased person's submission keeps nothing
   if (result.outcome !== 'erased')
     await recordUnmapped(tx, {

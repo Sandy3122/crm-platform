@@ -92,8 +92,8 @@ export function createSignupService(deps: {
   mailer: Mailer;
   keys: IdentityKeys;
   settings: SignupSettings;
-  /** an event code only (never the address or the code) when the code mail could not be sent */
-  onMailFailure?: () => void;
+  /** the sender's error code only (mailErrorCode; never the address or the code) when the code mail could not be sent */
+  onMailFailure?: (mailCode: string) => void;
   /** a signup limit refused a signup (signupCapAlert): which limit only */
   onCapReached?: (cap: SignupCap) => void;
   /** an event code and the tenant id only, when provisioning a claimed signup failed (repair: create-tenant --resume) */

@@ -54,6 +54,8 @@ export class MetaGraphFake {
   private readonly revoked = new Set<string>();
   private readonly subscribed = new Set<string>();
   private failing: LeadAdsErrorCode | null = null;
+  /** M15-S111: a single lead read that asks for an ad name fails with this code (a Page token or version without them). */
+  refuseAdNames: LeadAdsErrorCode | null = null;
   /** Answer every request with this status and a non-JSON body (a proxy page). */
   htmlStatus: number | null = null;
 
@@ -148,6 +150,10 @@ export class MetaGraphFake {
       ...(l.adId ? { ad_id: l.adId } : {}),
       ...(l.adsetId ? { adset_id: l.adsetId } : {}),
       ...(l.campaignId ? { campaign_id: l.campaignId } : {}),
+      // M15-S111: the names as Graph sends them (the client trims and checks them)
+      ...(l.campaignName ? { campaign_name: l.campaignName } : {}),
+      ...(l.adsetName ? { adset_name: l.adsetName } : {}),
+      ...(l.adName ? { ad_name: l.adName } : {}),
       ...(l.isOrganic === null ? {} : { is_organic: l.isOrganic }),
       field_data: l.answers.map((a) => ({ name: a.key, values: a.values })),
       custom_disclaimer_responses: l.consents.map((c) => ({
@@ -282,6 +288,8 @@ export class MetaGraphFake {
         const form = this.forms.get(l.formId);
         const bad = form ? pageOk(form.pageId) : 'not_found';
         if (bad) return this.fail(res, bad);
+        if (this.refuseAdNames && /(^|,)(campaign_name|adset_name|ad_name)(,|$)/.test(fields))
+          return this.fail(res, this.refuseAdNames);
         return this.send(res, 200, this.wireLead(l, url.searchParams.get('fields')));
       }
       const form = this.forms.get(id);

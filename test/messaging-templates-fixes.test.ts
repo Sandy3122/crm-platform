@@ -49,6 +49,7 @@ import {
   setConnectionPaused,
 } from '../src/platform/messaging/index.ts';
 import { createSendPath, type SendDeps, type SendPath, sendKind } from '../src/platform/messaging/send.ts';
+import { setTemplatePlatformCategory } from '../src/platform/messaging/settings.ts';
 import { buildRuntime } from '../src/platform/runtime/index.ts';
 import { InMemorySecretStore, SecretError } from '../src/platform/secrets/index.ts';
 import { freezeTenant, requestOffboarding } from '../src/platform/tenancy/offboarding.ts';
@@ -1684,39 +1685,241 @@ describe('item 7: the Template.Status branch of the webhook route, over HTTP', (
 });
 
 // ====================================================================================================================
-describe('item 7: awaiting_platform_category and cross-tenant items', () => {
-  it('a template the registry did not have stays awaiting_platform_category and never becomes sendable through later syncs alone', async () => {
-    const w = await newWorld('Awaiting');
-    setProvider(w.simA, 'new_lab_results_notice', { category: 'UTILITY' });
-    await start(w, 'sync');
-    const id = (
+describe('item 7: new and awaiting templates (M15-TPL) and cross-tenant items', () => {
+  // M15-TPL (owner, 2027-01-01: "whatever templates got approved we should be able to use it"): a new template takes
+  // the provider's real status and category at once, its platform category from WhatsApp's; no staff step is needed
+  const idOf = async (w: World, name: string) =>
+    (
       await q<{ id: string }>(
         w,
-        sql`select id from inbound.whatsapp_template where connection_id = ${w.connA} and template_name = 'new_lab_results_notice'`,
+        sql`select id from inbound.whatsapp_template where connection_id = ${w.connA} and template_name = ${name}`,
       )
     )[0]?.id as string;
-    expect(await tmplRow(w, id)).toMatchObject({ awaiting_platform_category: true, meta_status: 'DISABLED' });
-    // the provider now says APPROVED + UTILITY, for several syncs
-    for (let i = 0; i < 3; i++) {
-      setProvider(w.simA, 'new_lab_results_notice', { category: 'UTILITY', status: 'APPROVED' });
-      await tick('sync');
-    }
-    const after = await tmplRow(w, id);
-    expect(after).toMatchObject({ awaiting_platform_category: true, meta_status: 'DISABLED' });
-    expect(after?.last_synced_at?.getTime()).toBe(clock.now().getTime()); // the later syncs did read it
-    expect(after?.provider_template_id).toBe('tp_new_lab_results_notice');
-    const b = await mkBooking(w, 'Quillon Await Test', new Date(clock.now().getTime() + 3 * DAY));
-    const refused = await inTx(w, (tx) =>
+  const sendWith = async (w: World, name: string, grants: ('transactional' | 'marketing')[]) => {
+    const b = await mkBooking(w, `Quillon ${name}`, new Date(clock.now().getTime() + 3 * DAY));
+    for (const g of grants) consentGrants.add(`${b.senderKey}|${g}`);
+    return inTx(w, (tx) =>
       send.requestSend(tx, {
         category: 'transactional',
         locationId: w.locA,
         bookingId: b.bookingId,
         senderKey: b.senderKey,
         to: { kind: 'phone', digits: b.digits },
-        content: { kind: 'template', templateName: 'new_lab_results_notice', language: 'en', bodyValues: {} },
+        content: { kind: 'template', templateName: name, language: 'en', bodyValues: {} },
       } as never),
     );
-    expect(refused).toEqual({ ok: false, code: 'template_not_sendable' });
+  };
+
+  it('a new APPROVED template is sendable at once with its platform category from WhatsApp; MARKETING still needs opt-in; PENDING, REJECTED and UNKNOWN never send', async () => {
+    const w = await newWorld('Fresh');
+    setProvider(w.simA, 'new_lab_results_notice', { category: 'UTILITY' });
+    setProvider(w.simA, 'new_login_code', { category: 'AUTHENTICATION' });
+    setProvider(w.simA, 'new_winter_offer', { category: 'MARKETING' });
+    setProvider(w.simA, 'new_odd_notice', { category: 'UNKNOWN' });
+    setProvider(w.simA, 'new_pending_notice', { category: 'UTILITY', status: 'PENDING' });
+    setProvider(w.simA, 'new_rejected_notice', { category: 'UTILITY', status: 'REJECTED' });
+    setProvider(w.simA, 'new_unknown_notice', { category: 'UTILITY', status: 'UNKNOWN' });
+    await start(w, 'sync');
+    const row = async (name: string) => tmplRow(w, await idOf(w, name));
+    expect(await row('new_lab_results_notice')).toMatchObject({
+      awaiting_platform_category: false,
+      meta_status: 'APPROVED',
+      meta_category: 'UTILITY',
+      platform_category: 'transactional',
+      effective_category: 'transactional',
+      provider_template_id: 'tp_new_lab_results_notice',
+    });
+    expect(await row('new_login_code')).toMatchObject({
+      awaiting_platform_category: false,
+      platform_category: 'transactional',
+      effective_category: 'transactional',
+    });
+    expect(await row('new_winter_offer')).toMatchObject({
+      awaiting_platform_category: false,
+      meta_status: 'APPROVED',
+      platform_category: 'marketing',
+      effective_category: 'marketing',
+    });
+    // an unknown category is the strictest: marketing
+    expect(await row('new_odd_notice')).toMatchObject({
+      meta_category: 'MARKETING',
+      platform_category: 'marketing',
+    });
+    expect(await row('new_pending_notice')).toMatchObject({
+      awaiting_platform_category: false,
+      meta_status: 'PENDING',
+    });
+    expect(await row('new_rejected_notice')).toMatchObject({ meta_status: 'REJECTED' });
+    expect(await row('new_unknown_notice')).toMatchObject({ meta_status: 'DISABLED' });
+
+    // sendable at once, as transactional: transactional consent is enough
+    expect(await sendWith(w, 'new_lab_results_notice', ['transactional'])).toMatchObject({ ok: true });
+    // a marketing template is sent as marketing: without recorded marketing opt-in it is held
+    expect(await sendWith(w, 'new_winter_offer', ['transactional'])).toEqual({
+      ok: false,
+      code: 'consent_missing',
+    });
+    expect(await sendWith(w, 'new_winter_offer', ['transactional', 'marketing'])).toMatchObject({ ok: true });
+    for (const name of ['new_pending_notice', 'new_rejected_notice', 'new_unknown_notice'])
+      expect(await sendWith(w, name, ['transactional', 'marketing']), name).toEqual({
+        ok: false,
+        code: 'template_not_sendable',
+      });
+
+    // Meta later makes the UTILITY one MARKETING: it is held and the stricter change is raised, as for any template
+    const id = await idOf(w, 'new_lab_results_notice');
+    setProvider(w.simA, 'new_lab_results_notice', { category: 'MARKETING' });
+    await tick('sync');
+    expect(await tmplRow(w, id)).toMatchObject({
+      platform_category: 'transactional',
+      effective_category: 'marketing',
+    });
+    expect(taskCalls.filter((c) => c.templateId === id)).toHaveLength(1);
+    expect(await sendWith(w, 'new_lab_results_notice', ['transactional', 'marketing'])).toEqual({
+      ok: false,
+      code: 'template_not_sendable',
+    });
+  });
+
+  it('a template an earlier sync left awaiting its category settles on the next sync from WhatsApp, with no alert, and sends', async () => {
+    const w = await newWorld('Stuck');
+    // as the sync before M15-TPL registered them: DISABLED, MARKETING, awaiting staff
+    for (const name of ['old_stuck_notice', 'old_stuck_offer', 'old_stuck_pending'])
+      await inTx(w, (tx) =>
+        registerTemplate(
+          tx,
+          {
+            connection_id: w.connA,
+            template_name: name,
+            language: 'en',
+            meta_category: 'MARKETING',
+            meta_status: 'DISABLED',
+            platform_category: 'marketing',
+            awaiting_platform_category: true,
+          },
+          clock,
+        ),
+      );
+    setProvider(w.simA, 'old_stuck_notice', { category: 'UTILITY' });
+    setProvider(w.simA, 'old_stuck_offer', { category: 'MARKETING' });
+    setProvider(w.simA, 'old_stuck_pending', { category: 'UTILITY', status: 'PENDING' });
+    const before = taskCalls.length;
+    await start(w, 'sync');
+    expect(await tmplRow(w, await idOf(w, 'old_stuck_notice'))).toMatchObject({
+      awaiting_platform_category: false,
+      meta_status: 'APPROVED',
+      meta_category: 'UTILITY',
+      platform_category: 'transactional',
+      effective_category: 'transactional',
+    });
+    expect(await tmplRow(w, await idOf(w, 'old_stuck_offer'))).toMatchObject({
+      awaiting_platform_category: false,
+      meta_status: 'APPROVED',
+      platform_category: 'marketing',
+      effective_category: 'marketing',
+    });
+    expect(await tmplRow(w, await idOf(w, 'old_stuck_pending'))).toMatchObject({
+      awaiting_platform_category: false,
+      meta_status: 'PENDING',
+      platform_category: 'transactional',
+    });
+    expect(taskCalls).toHaveLength(before); // settling was never a stricter change: no alert, no tasks
+    expect(await sendWith(w, 'old_stuck_notice', ['transactional'])).toMatchObject({ ok: true });
+    expect(await sendWith(w, 'old_stuck_offer', ['transactional'])).toEqual({
+      ok: false,
+      code: 'consent_missing',
+    });
+    expect(await sendWith(w, 'old_stuck_pending', ['transactional', 'marketing'])).toEqual({
+      ok: false,
+      code: 'template_not_sendable',
+    });
+  });
+
+  it('M15-TPL-E: staff make a settled transactional template marketing: a send without opt-in is then consent_missing; a later sync keeps the choice', async () => {
+    const w = await newWorld('Edit');
+    setProvider(w.simA, 'edit_visit_notice', { category: 'UTILITY' });
+    await start(w, 'sync');
+    const id = await idOf(w, 'edit_visit_notice');
+    expect(await tmplRow(w, id)).toMatchObject({
+      awaiting_platform_category: false,
+      effective_category: 'transactional',
+    });
+    expect(await sendWith(w, 'edit_visit_notice', ['transactional'])).toMatchObject({ ok: true });
+    const set = await inTx(w, (tx) =>
+      setTemplatePlatformCategory(tx, registry, clock, id, 'marketing', uuidv7()),
+    );
+    expect(set).toMatchObject({ platformCategory: 'marketing', effectiveCategory: 'marketing' });
+    // from now on it is a marketing send: refused without marketing opt-in, sent with it
+    expect(await sendWith(w, 'edit_visit_notice', ['transactional'])).toEqual({
+      ok: false,
+      code: 'consent_missing',
+    });
+    expect(await sendWith(w, 'edit_visit_notice', ['transactional', 'marketing'])).toMatchObject({
+      ok: true,
+    });
+    // the next sync does not undo the staff choice
+    await tick('sync');
+    expect(await tmplRow(w, id)).toMatchObject({
+      platform_category: 'marketing',
+      effective_category: 'marketing',
+    });
+  });
+
+  it('M15-TPL-E: a send queued before staff change the template to marketing is checked again when it runs: consent_missing, nothing sent', async () => {
+    const w = await newWorld('Queued');
+    setProvider(w.simA, 'edit_queued_notice', { category: 'UTILITY' });
+    await start(w, 'sync');
+    const id = await idOf(w, 'edit_queued_notice');
+    const b = await mkBooking(w, 'Quillon queued', new Date(clock.now().getTime() + 3 * DAY));
+    consentGrants.add(`${b.senderKey}|transactional`); // transactional opt-in only, never marketing
+    const queued = await inTx(w, (tx) =>
+      send.requestSend(tx, {
+        category: 'transactional',
+        locationId: w.locA,
+        bookingId: b.bookingId,
+        senderKey: b.senderKey,
+        to: { kind: 'phone', digits: b.digits },
+        content: { kind: 'template', templateName: 'edit_queued_notice', language: 'en', bodyValues: {} },
+      } as never),
+    );
+    if (!queued.ok) throw new Error(`send refused: ${queued.code}`);
+    expect((await attemptRow(w, queued.attemptId))?.status).toBe('queued');
+    await inTx(w, (tx) => setTemplatePlatformCategory(tx, registry, clock, id, 'marketing', uuidv7()));
+    await drainA();
+    expect(await attemptRow(w, queued.attemptId)).toMatchObject({
+      status: 'failed',
+      error_code: 'consent_missing',
+    });
+    expect(w.simA.controls.messages).toHaveLength(0);
+  });
+
+  it('M15-TPL-E: staff set transactional on a template WhatsApp calls MARKETING: it stays effective marketing and is never sent as transactional', async () => {
+    const w = await newWorld('Strict');
+    setProvider(w.simA, 'edit_winter_offer', { category: 'MARKETING' });
+    await start(w, 'sync');
+    const id = await idOf(w, 'edit_winter_offer');
+    const set = await inTx(w, (tx) =>
+      setTemplatePlatformCategory(tx, registry, clock, id, 'transactional', uuidv7()),
+    );
+    expect(set).toMatchObject({
+      platformCategory: 'transactional',
+      providerCategory: 'MARKETING',
+      effectiveCategory: 'marketing',
+      blockedReason: 'recategorized_to_marketing',
+    });
+    expect(await tmplRow(w, id)).toMatchObject({
+      platform_category: 'transactional',
+      effective_category: 'marketing',
+    });
+    // held, even for a customer who opted in to both: never relabelled to get through
+    expect(await sendWith(w, 'edit_winter_offer', ['transactional'])).toEqual({
+      ok: false,
+      code: 'template_not_sendable',
+    });
+    expect(await sendWith(w, 'edit_winter_offer', ['transactional', 'marketing'])).toEqual({
+      ok: false,
+      code: 'template_not_sendable',
+    });
   });
 
   it("tenant B's health, reconcile, sync and rotate items naming tenant A's connection end dead connection_missing; A's health row is untouched; B's own run works", async () => {

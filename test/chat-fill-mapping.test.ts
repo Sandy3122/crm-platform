@@ -62,8 +62,9 @@ async function campaignField(tn: Tenant) {
 beforeAll(async () => {
   rig = await startJoinRig();
   pg = rig.pg;
-  A = await rig.tenant('Chat Map A', 'AE');
-  B = await rig.tenant('Chat Map B', 'IN');
+  // "make leads from new WhatsApp chats" off (on by default since M15-S7-4): this file is about the join and the fill
+  A = await rig.tenant('Chat Map A', 'AE', { chatLeads: false });
+  B = await rig.tenant('Chat Map B', 'IN', { chatLeads: false });
   await setUpLeads(rig, A);
   await setUpLeads(rig, B);
   siteA = await rig.site(A, { origins: [ORIGIN_SHOP] });

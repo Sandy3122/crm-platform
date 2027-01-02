@@ -21,7 +21,7 @@ import {
   MAX_PAGE_SIZE,
   recentBusinessActions,
 } from '../../ops/businesses.ts';
-import { decideOps, recordOpsRefusal, runBusinessSteps } from '../../ops/index.ts';
+import { causeCodeOf, decideOps, recordOpsRefusal, runBusinessSteps } from '../../ops/index.ts';
 import { tenantStateOf } from '../../tenancy/index.ts';
 import { isPartnerCode, sandboxTenantId } from '../../tenancy/sandbox-id.ts';
 import { type OpsContext, OpsProblem, type OpsRouter, type OpsRoutes } from './router.ts';
@@ -110,6 +110,34 @@ function refusalAnswer(e: unknown): never {
   throw e;
 }
 
+/**
+ * M15-S4 (review L3): which step of making a business failed, the activity-log writes around the work included. runBusinessSteps
+ * writes an 'attempted' row before the work and a result row after it; when one of those writes fails, the step is
+ * `activity_log`, not the work step that ran last.
+ */
+function stepTracker() {
+  let step = 'activity_log'; // the 'attempted' row is written first
+  let workFailed = false;
+  let workError: unknown;
+  return {
+    set(s: string) {
+      step = s;
+    },
+    async run(work: () => Promise<void>): Promise<void> {
+      try {
+        await work();
+      } catch (e) {
+        workFailed = true;
+        workError = e;
+        throw e;
+      }
+      step = 'activity_log'; // the 'done' row comes next
+    },
+    /** the error that reached the route is not the work's own: the result row could not be written */
+    failedAt: (e: unknown): string => (workFailed && e !== workError ? 'activity_log' : step),
+  };
+}
+
 const unavailable = (): never => {
   throw new OpsProblem('unavailable', { retryAfterSeconds: 60 });
 };
@@ -124,6 +152,17 @@ const byOf = (ctx: OpsContext) => ({
 export function opsBusinessRoutes(ports: OpsBusinessPorts | undefined): OpsRoutes {
   return (router: OpsRouter) => {
     const { db, clock, log } = router.deps;
+
+    /**
+     * M15-S4: a business that could not be made, logged with the step that failed (the route's own step, or the
+     * provisioning step inside it) and a safe cause code (causeCodeOf: an SQLSTATE, a class name or a refusal code).
+     */
+    const createFailed = (e: unknown, step: string) =>
+      log.error('ops.business_create_failed', {
+        error_code: 'business_incomplete',
+        step: e instanceof BusinessIncomplete ? `${step}.${e.step}` : step,
+        cause_code: causeCodeOf(e),
+      });
 
     /** The list answer, with each business that could not be read logged by id and error code (never failing the list). */
     const listAnswer = async (filter: BusinessFilter) => {
@@ -265,40 +304,44 @@ export function opsBusinessRoutes(ports: OpsBusinessPorts | undefined): OpsRoute
         }
         const businessId = uuidv7();
         const by = byOf(ctx);
+        const steps = stepTracker();
         try {
           await runBusinessSteps(
             db,
             clock,
             ctx.actor,
             { action: 'business.create', businessId, reasonCode: ctx.reason, ticket: ctx.ticket },
-            async () => {
-              try {
-                await ports.create({
-                  businessId,
-                  name,
-                  countryCode: b.countryCode,
-                  locationName,
-                  timeZone: b.timeZone,
-                  currency: b.currency,
-                  planCode,
-                  adminEmail,
-                  by,
+            () =>
+              steps.run(async () => {
+                steps.set('provision');
+                try {
+                  await ports.create({
+                    businessId,
+                    name,
+                    countryCode: b.countryCode,
+                    locationName,
+                    timeZone: b.timeZone,
+                    currency: b.currency,
+                    planCode,
+                    adminEmail,
+                    by,
+                  });
+                } catch (e) {
+                  refusalAnswer(e);
+                }
+                steps.set('invite');
+                await ports.invites.invite({
+                  tenantId: businessId,
+                  email: adminEmail,
+                  invitedBy: null,
+                  operator: { operator: by.operator, ticket: by.ticket },
+                  correlationId: by.correlationId,
                 });
-              } catch (e) {
-                refusalAnswer(e);
-              }
-              await ports.invites.invite({
-                tenantId: businessId,
-                email: adminEmail,
-                invitedBy: null,
-                operator: { operator: by.operator, ticket: by.ticket },
-                correlationId: by.correlationId,
-              });
-            },
+              }),
           );
         } catch (e) {
           if (e instanceof BusinessIncomplete || !(e instanceof OpsProblem)) {
-            log.error('ops.business_create_failed', { error_code: 'business_incomplete' });
+            createFailed(e, steps.failedAt(e));
             throw new OpsProblem('internal_error');
           }
           throw e;
@@ -337,39 +380,43 @@ export function opsBusinessRoutes(ports: OpsBusinessPorts | undefined): OpsRoute
         const businessId = sandboxTenantId(b.partner, number);
         const by = byOf(ctx);
         let made = false;
+        const steps = stepTracker();
         try {
           await runBusinessSteps(
             db,
             clock,
             ctx.actor,
             { action: 'business.create_sandbox', businessId, reasonCode: ctx.reason, ticket: ctx.ticket },
-            async () => {
-              try {
-                made = (
-                  await ports.createTest({
-                    partner: b.partner,
-                    number,
-                    countryCode: b.countryCode,
-                    adminEmail,
-                    by,
-                  })
-                ).made;
-              } catch (e) {
-                refusalAnswer(e);
-              }
-              if (made)
-                await ports.invites.invite({
-                  tenantId: businessId,
-                  email: adminEmail,
-                  invitedBy: null,
-                  operator: { operator: by.operator, ticket: by.ticket },
-                  correlationId: by.correlationId,
-                });
-            },
+            () =>
+              steps.run(async () => {
+                steps.set('provision');
+                try {
+                  made = (
+                    await ports.createTest({
+                      partner: b.partner,
+                      number,
+                      countryCode: b.countryCode,
+                      adminEmail,
+                      by,
+                    })
+                  ).made;
+                } catch (e) {
+                  refusalAnswer(e);
+                }
+                steps.set('invite');
+                if (made)
+                  await ports.invites.invite({
+                    tenantId: businessId,
+                    email: adminEmail,
+                    invitedBy: null,
+                    operator: { operator: by.operator, ticket: by.ticket },
+                    correlationId: by.correlationId,
+                  });
+              }),
           );
         } catch (e) {
           if (e instanceof BusinessIncomplete || !(e instanceof OpsProblem)) {
-            log.error('ops.business_create_failed', { error_code: 'business_incomplete' });
+            createFailed(e, steps.failedAt(e));
             throw new OpsProblem('internal_error');
           }
           throw e;

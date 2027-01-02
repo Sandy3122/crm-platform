@@ -6,7 +6,15 @@
 // as `bad_request` with `errors[0].code`, which must be said in words (words.ts), and an assign or resolve carries the live
 // ETag of the thread at the moment of the press, so the next try after a 412 sends the new one.
 import { useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, CalendarPlus, Clock, Ellipsis, Lock, Send, UserRoundSearch } from 'lucide-react';
+import {
+  ArrowLeft,
+  CalendarPlus,
+  type Clock,
+  Ellipsis,
+  Lock,
+  PanelRight,
+  UserRoundSearch,
+} from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { api } from '@/api/client';
 import { ApiError, apiErrorFrom, problemMessage } from '@/api/errors';
@@ -14,47 +22,64 @@ import { FormErrorSummary } from '@/components/patterns/form-pattern';
 import { ErrorState } from '@/components/patterns/states';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuSub,
+} from '@/components/ui/dropdown-menu';
 import { Icon } from '@/components/ui/icon';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Textarea } from '@/components/ui/textarea';
 import { formatDateTime } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { entityLabel, msg } from '@/nav/labels';
 import { useLocations } from '@/records/lookups';
 import { lower, t } from '@/records/t';
+import { returningOf, WebsiteMatchLine } from '@/records/website-match';
 import { createKeyKeeper, isUnknownOutcome } from '@/records/write-rules';
-import { nowMs, useNow } from '../calendar/clock';
+import { nowMs } from '../calendar/clock';
 import { bookTitle } from '../lead/book-words';
+import { SummariseButton, SummaryPanel, useAiRefused, useSummary } from './ai-tools';
+import { Composer } from './composer';
+import { customerPanelTitle } from './customer-panel';
 import {
   isRefused,
-  type Member,
   type Message,
   type ThreadRead,
   threadKey,
+  useAssignable,
   useMessages,
   useThread,
 } from './data';
 import { unknownSender } from './list';
+import { MessageMedia } from './media';
+import { withoutSiteId } from './message-body';
+import { NoteItem } from './note-parts';
+import { notReady, readMentions, useNotes } from './notes-data';
+import { mergeTimeline } from './notes-rules';
+import { SendsFromLine } from './sending-number';
+import { ChatChips, ChatNotice, useChatInbox } from './thread-inbox';
+import { WindowChip } from './window-chip';
 import {
   deliveryWords,
   detachedWords,
   failedNextWords,
+  failureWords,
   isStale,
   newMessagesWords,
   patientWord,
   refusalCode,
   refusalWords,
   staleWords,
-  timeLeftWords,
 } from './words';
 
-// the three overlays are chunks of their own, loaded when their button is pressed
-const TemplateDialog = lazy(() => import('./template-dialog'));
-const PickPatientDialog = lazy(() => import('./pick-patient-dialog'));
-const BookVisit = lazy(() => import('./book-visit'));
-const SentTwiceDialog = lazy(() => import('./sent-twice-dialog'));
-const LinkLeadDialog = lazy(() => import('./link-lead-dialog'));
+// the overlays share one chunk (overlays.ts), loaded when the first of them is opened, never with the page
+const TemplateDialog = lazy(() => import('./overlays').then((m) => ({ default: m.TemplateDialog })));
+const PickPatientDialog = lazy(() => import('./overlays').then((m) => ({ default: m.PickPatientDialog })));
+const BookVisit = lazy(() => import('./overlays').then((m) => ({ default: m.BookVisit })));
+const SentTwiceDialog = lazy(() => import('./overlays').then((m) => ({ default: m.SentTwiceDialog })));
+const LinkLeadDialog = lazy(() => import('./overlays').then((m) => ({ default: m.LinkLeadDialog })));
 
 const FOCUS =
   'outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--color-focus)]';
@@ -123,19 +148,15 @@ function useWindowOpen(open: boolean, expiresAt: string | null | undefined): boo
   return open && !expired;
 }
 
-function WindowLine({ open, expiresAt }: { open: boolean; expiresAt: string | null | undefined }) {
-  const now = useNow();
-  if (!open) {
-    return (
-      <StatusLine tone="warning" state="window-closed" icon={Lock} iconName="Lock">
-        {t('inbox.window.closed', 'Reply window closed. Only a template can be sent.')}
-      </StatusLine>
-    );
-  }
-  const left = expiresAt ? (Date.parse(expiresAt) - now) / 60_000 : 0;
+/** The closed window as a banner above the messages (the open window is the chip beside the name: window-chip.tsx). */
+function WindowLine({ open }: { open: boolean }) {
+  if (open) return null;
   return (
-    <StatusLine tone="success" state="window-open" icon={Clock} iconName="Clock">
-      {t('inbox.window.open', 'Reply window open, {left}', { left: timeLeftWords(left) })}
+    <StatusLine tone="warning" state="window-closed" icon={Lock} iconName="Lock">
+      <p>{t('inbox.window.closed', 'Reply window closed. Only a template can be sent.')}</p>
+      <p className="text-[color:var(--color-muted)]">
+        {t('inbox.window.closed.how', 'Use "Send a template" under the message box.')}
+      </p>
     </StatusLine>
   );
 }
@@ -143,9 +164,12 @@ function WindowLine({ open, expiresAt }: { open: boolean; expiresAt: string | nu
 function MessageItem({
   message,
   place,
+  siteId,
 }: {
   message: Message;
   place: ReturnType<ReturnType<typeof useLocations>['placeFor']>;
+  /** the website's visitor id the chat matched: hidden at the start of a body (M15-IB) */
+  siteId?: string | null;
 }) {
   const out = message.direction === 'outbound';
   const delivery = out ? deliveryWords(message.delivery_status) : null;
@@ -164,11 +188,17 @@ function MessageItem({
             ? t('inbox.message.fromUs', 'From us')
             : t('inbox.message.fromPatient', 'From the {patient}', { patient: patientWord() })}
         </span>
+        {message.sent_by_ai ? (
+          <Badge variant="outline" className="bg-[var(--color-surface)]" data-part="sent-by-ai">
+            {t('ai.sentBy', 'Sent by AI')}
+          </Badge>
+        ) : null}
         <time dateTime={message.sent_at}>{formatDateTime(message.sent_at, place)}</time>
       </p>
+      <MessageMedia message={message} />
       {typeof message.body === 'string' && message.body !== '' ? (
         <p className="whitespace-pre-wrap break-words text-[length:var(--text-base)] text-[color:var(--color-ink)]">
-          {message.body}
+          {out ? message.body : withoutSiteId(message.body, siteId)}
         </p>
       ) : null}
       {delivery ? (
@@ -181,7 +211,9 @@ function MessageItem({
           )}
         >
           {delivery}
-          {message.delivery_status === 'failed' ? ` ${failedNextWords()}` : null}
+          {message.delivery_status === 'failed'
+            ? ` ${[failureWords(message.delivery_error, message.delivery_failure_code), failedNextWords()].filter(Boolean).join(' ')}`
+            : null}
         </p>
       ) : null}
     </li>
@@ -193,7 +225,18 @@ function Messages({
   place,
   first,
   onNew,
+  siteId,
+  notes,
+  me,
+  people,
+  onNoteGone,
 }: {
+  siteId?: string | null;
+  /** the chat's internal notes, shown in the thread by time (M15-IX group B) */
+  notes: ReturnType<typeof useNotes>;
+  me: string | null;
+  people: { id: string; name: string }[];
+  onNoteGone: () => void;
   /** told once with the number of messages from the person that arrived after the ones already shown */
   onNew: (count: number) => void;
   id: string;
@@ -204,6 +247,14 @@ function Messages({
   const messages = useMessages(id);
   const scroller = useRef<HTMLDivElement>(null);
   const newest = messages.rows.at(-1)?.id ?? null;
+  // messages and notes in one list by time; a note older than the messages shown waits for them (notes-rules.ts)
+  const lines = mergeTimeline(
+    messages.rows.map((m) => ({ at: m.sent_at, item: m })),
+    notes.rows.map((n) => ({ at: n.created_at, item: n })),
+    messages.hasNextPage,
+  );
+  const lastLine = lines.at(-1)?.item.id ?? null;
+  const nameOf = (membershipId: string) => people.find((x) => x.id === membershipId)?.name ?? null;
   // new messages are counted against the newest one already shown; the first read and paging back count nothing
   const shown = useRef<string | null>(null);
   const told = useRef(onNew);
@@ -223,7 +274,17 @@ function Messages({
   useEffect(() => {
     const el = scroller.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [newest]);
+  }, [lastLine]);
+  // and once when everything is there: notes often arrive before the messages, and then the newest line (a note) did not change
+  // when the messages came in, so the view would have stayed at the top
+  const ready = !messages.isPending && !notes.isPending;
+  const scrolledFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (!ready || scrolledFor.current === id) return;
+    scrolledFor.current = id;
+    const el = scroller.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [ready, id]);
   let body: React.ReactNode;
   if (messages.isPending) {
     body = (
@@ -256,15 +317,39 @@ function Messages({
             {t('inbox.messages.earlier', 'Load earlier messages')}
           </Button>
         ) : null}
-        {messages.rows.length === 0 ? (
+        {notes.isError && !notReady(notes.error) ? (
+          <p
+            role="alert"
+            className="flex flex-wrap items-center justify-center gap-2 text-[length:var(--text-sm)] text-[color:var(--color-muted)]"
+          >
+            {t('inbox.notes.error', 'Notes could not be loaded.')}
+            <Button size="sm" variant="outline" onPress={() => void notes.refetch()}>
+              {t('inbox.notes.retry', 'Try again')}
+            </Button>
+          </p>
+        ) : null}
+        {lines.length === 0 ? (
           <p className="text-center text-[length:var(--text-sm)] text-[color:var(--color-muted)]">
             {t('inbox.messages.none', 'No messages on this conversation yet.')}
           </p>
         ) : (
           <ul aria-label={t('inbox.messages', 'Messages')} className="flex flex-col gap-3">
-            {messages.rows.map((m) => (
-              <MessageItem key={m.id} message={m} place={place} />
-            ))}
+            {lines.map((line) =>
+              line.kind === 'message' ? (
+                <MessageItem key={line.item.id} message={line.item} place={place} siteId={siteId} />
+              ) : (
+                <NoteItem
+                  key={line.item.id}
+                  note={line.item}
+                  conversationId={id}
+                  place={place}
+                  author={nameOf(line.item.author_membership_id)}
+                  mine={me !== null && line.item.author_membership_id === me}
+                  mentioned={line.item.mention_ids.flatMap((m) => nameOf(m) ?? [])}
+                  onGone={onNoteGone}
+                />
+              ),
+            )}
           </ul>
         )}
       </div>
@@ -289,19 +374,31 @@ export interface ThreadProps {
   id: string;
   /** the name of the row that was chosen (the thread read does not carry it); null when the API sent none */
   name: string | null;
-  members: Member[];
-  membersAvailable: boolean;
   me: string | null;
   onBack: () => void;
+  /** the customer panel beside the thread (screen.tsx): shown or not, and the press that shows or hides it */
+  customer?: { open: boolean; controls: string | undefined; onToggle: () => void };
 }
 
-export function Thread({ id, name, members, membersAvailable, me, onBack }: ThreadProps) {
+export function Thread({ id, name, me, onBack, customer }: ThreadProps) {
   const queryClient = useQueryClient();
   const read = useThread(id);
+  // who the thread can be given to: the people and teams who may see its Location (conversations.manage reads it)
+  const assignable = useAssignable(id);
+  const { members, available: membersAvailable } = assignable;
+  // the pin, the team share and the chat tags (the "…" menu and the chips under the name line)
+  const inbox = useChatInbox(read.data?.record ?? null);
   const locations = useLocations();
   const heading = useRef<HTMLHeadingElement>(null);
+  // M15-IX group C: the AI summary of this chat (its text lives in this state only)
+  const summary = useSummary(id);
+  const [aiRefused] = useAiRefused();
+  const summariseButton = useRef<HTMLButtonElement>(null);
   const hintId = useId();
-  const [text, setText] = useState('');
+  // the chat's internal notes (M15-IX group B): in the thread by time; a 503 means "not available yet" (a calm state)
+  const notes = useNotes(id);
+  const notesOff = notes.isError && notReady(notes.error);
+  const marked = useRef<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [acting, setActing] = useState(false);
@@ -354,9 +451,22 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
 
   const reread = () => queryClient.invalidateQueries({ queryKey: ['conversations'] });
 
+  // opening a chat that holds notes naming you marks them read (once per chat); the Mentions folder and its count follow
+  const unread = notes.rows.some((n) => n.mention_unread === true);
+  useEffect(() => {
+    if (!unread || marked.current === id) return;
+    marked.current = id;
+    readMentions(id)
+      .then(() => queryClient.invalidateQueries({ queryKey: ['conversations'] }))
+      // not marked (a refusal or no network): the chat keeps its unread mark, and the next open tries again
+      .catch(() => {});
+  }, [unread, id, queryClient]);
+
   /** Sends one reply (text or template). Resolves with null when it was accepted, else the refusal. */
   const reply = async (
-    body: { text: string } | { template_name: string; language: string; body_values: Record<string, string> },
+    body:
+      | { text?: string; attachment_id?: string }
+      | { template_name: string; language: string; body_values: Record<string, string> },
   ) => {
     if (sendLock.current) return { error: null, skipped: true } as const;
     sendLock.current = true;
@@ -386,25 +496,23 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
 
   const detached = read.data?.record.identity_state === 'detached';
 
-  const sendText = async () => {
-    const trimmed = text.trim();
-    if (!trimmed || sendLock.current) return;
+  /** Sends a text or a photo or file (the composer clears itself on true); a refusal is worded here and the draft stays. */
+  const sendBody = async (body: { text?: string; attachment_id?: string }): Promise<boolean> => {
+    if (sendLock.current) return false;
     setNotice(null);
-    const out = await reply({ text: trimmed });
-    if (out.skipped) return;
-    if (!out.error) {
-      setText('');
-      return;
-    }
+    const out = await reply(body);
+    if (out.skipped) return false;
+    if (!out.error) return true;
     // the server says the window is closed (the clock here may differ): the way out is a template, and the text stays
     if (refusalCode(out.error) === 'outside_window') {
       setTemplates({ reason: refusalWords(out.error) });
-      return;
+      return false;
     }
     setNotice(refusalWords(out.error, { detached }));
+    return false;
   };
 
-  const act = async (kind: Act, membershipId?: string) => {
+  const act = async (kind: Act, membershipId?: string, teamId?: string) => {
     if (actLock.current) return;
     actLock.current = true;
     setActing(true);
@@ -417,7 +525,7 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
         setNotice(staleWords());
         return;
       }
-      const body = { kind, membershipId: membershipId ?? null };
+      const body = { kind, membershipId: membershipId ?? null, teamId: teamId ?? null };
       const key = actKeys.current.begin(body);
       const header = { 'If-Match': etag, 'Idempotency-Key': key };
       const path = { id };
@@ -425,7 +533,8 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
       if (kind === 'assign')
         result = await api().POST('/v1/conversations/{id}/assign', {
           params: { path, header },
-          body: { membership_id: membershipId ?? '' },
+          // M15-IX: a team alone shares the chat with the team (nobody in it yet); a person alone assigns the person
+          body: teamId ? { team_id: teamId } : { membership_id: membershipId ?? '' },
         });
       else if (kind === 'unassign')
         result = await api().POST('/v1/conversations/{id}/unassign', { params: { path, header } });
@@ -435,13 +544,15 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
       if (result.response.ok) {
         actKeys.current.settle('known');
         await reread();
-        if (kind === 'assign')
+        if (kind === 'assign' && teamId)
+          setAnnouncement(t('inbox.announce.assignedTeam', 'Conversation shared with the team'));
+        else if (kind === 'assign')
           setAnnouncement(
             membershipId === me
               ? t('inbox.announce.assignedMe', 'Conversation assigned to you')
               : t('inbox.announce.assigned', 'Conversation assigned to {who}', {
                   who:
-                    members.find((m) => m.id === membershipId)?.email ??
+                    members.find((m) => m.id === membershipId)?.name ??
                     t('inbox.assigned.colleague', 'a colleague'),
                 }),
           );
@@ -513,9 +624,11 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
     ? t('inbox.assigned.me', 'Assigned to you')
     : assignee
       ? t('inbox.assigned.other', 'Assigned to {who}', {
-          who: members.find((m) => m.id === assignee)?.email ?? t('inbox.assigned.colleague', 'a colleague'),
+          who: members.find((m) => m.id === assignee)?.name ?? t('inbox.assigned.colleague', 'a colleague'),
         })
-      : t('inbox.assigned.nobody', 'Not assigned');
+      : thread.assignee_team_id
+        ? t('inbox.assigned.team', 'Waiting in a team')
+        : t('inbox.assigned.nobody', 'Not assigned');
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -535,18 +648,37 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
           >
             {name || pickedName || unknownSender()}
           </h2>
+          <WindowChip open={windowOpen} expiresAt={thread.window_expires_at} />
           {thread.opted_out ? (
             <Badge variant="warning">{t('inbox.badge.optedOut', 'Opted out of marketing')}</Badge>
           ) : null}
           {closed ? <Badge variant="secondary">{t('inbox.badge.resolved', 'Resolved')}</Badge> : null}
+          {customer ? (
+            <Button
+              size="icon"
+              variant="ghost"
+              data-action="customer-panel"
+              aria-label={customerPanelTitle()}
+              aria-expanded={customer.open}
+              aria-controls={customer.controls}
+              className="ms-auto size-8"
+              onPress={customer.onToggle}
+            >
+              <Icon icon={PanelRight} name="PanelRight" className="size-4 rtl:-scale-x-100" />
+            </Button>
+          ) : null}
         </div>
-        <p
-          ref={assignedLine}
-          tabIndex={-1}
-          className={cn('text-[length:var(--text-sm)] text-[color:var(--color-muted)]', FOCUS)}
-        >
-          {assignedWord}
-        </p>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+          <p
+            ref={assignedLine}
+            tabIndex={-1}
+            className={cn('text-[length:var(--text-sm)] text-[color:var(--color-muted)]', FOCUS)}
+          >
+            {assignedWord}
+          </p>
+          <ChatChips inbox={inbox} />
+        </div>
+        <WebsiteMatchLine match={thread.website_match} returning={returningOf(thread)} />
         <div className="flex flex-wrap items-center gap-2">
           {me !== null && !assignedToMe ? (
             <Button size="sm" variant="outline" isDisabled={acting} onPress={() => void act('assign', me)}>
@@ -564,14 +696,14 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
                 onAction={(key) => void act('assign', String(key))}
               >
                 {members.map((m) => (
-                  <DropdownMenuItem key={m.id} id={m.id} textValue={m.email}>
-                    {m.email}
+                  <DropdownMenuItem key={m.id} id={m.id} textValue={m.name}>
+                    {m.name}
                   </DropdownMenuItem>
                 ))}
               </DropdownMenuContent>
             </DropdownMenu>
           ) : null}
-          {assignee ? (
+          {assignee || thread.assignee_team_id ? (
             <Button size="sm" variant="outline" isDisabled={acting} onPress={() => void act('unassign')}>
               {t('inbox.unassign', 'Unassign')}
             </Button>
@@ -585,6 +717,12 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
               {t('inbox.resolve', 'Resolve')}
             </Button>
           )}
+          <SummariseButton
+            buttonRef={summariseButton}
+            loading={summary.state.kind === 'loading'}
+            disabled={aiRefused !== null}
+            onPress={() => void summary.ask()}
+          />
           <Button
             size="sm"
             variant="outline"
@@ -609,10 +747,57 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
               aria-label={t('inbox.more.menu', 'More actions')}
               placement="bottom end"
               onAction={(key) => {
+                if (key === 'pin') inbox.togglePin();
                 if (key === 'sent-twice') setSentTwice(true);
                 if (key === 'link-lead') setLinking(true);
               }}
             >
+              {inbox.canPin ? (
+                <DropdownMenuItem id="pin" data-action="pin" isDisabled={inbox.busy}>
+                  {inbox.pinned ? t('inbox.unpin', 'Unpin') : t('inbox.pin', 'Pin for me')}
+                </DropdownMenuItem>
+              ) : null}
+              {assignable.teams.length > 0 ? (
+                <DropdownMenuSub>
+                  <DropdownMenuItem
+                    id="assign-team"
+                    data-action="assign-team"
+                    isDisabled={acting || inbox.busy}
+                  >
+                    {t('inbox.assignTeam', 'Share with a team…')}
+                  </DropdownMenuItem>
+                  <DropdownMenuContent
+                    aria-label={t('inbox.assignTeam.menu', 'Teams')}
+                    onAction={(key) => void act('assign', undefined, String(key))}
+                  >
+                    {assignable.teams.map((x) => (
+                      <DropdownMenuItem key={x.id} id={x.id} textValue={x.name}>
+                        {x.name}
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuContent>
+                </DropdownMenuSub>
+              ) : null}
+              {inbox.addable.length > 0 ? (
+                <DropdownMenuSub>
+                  <DropdownMenuItem id="add-tag" data-action="add-tag" isDisabled={inbox.busy}>
+                    {t('inbox.addTag', 'Add chat tag')}
+                  </DropdownMenuItem>
+                  <DropdownMenuContent
+                    aria-label={t('inbox.addTag.menu', 'Chat tags')}
+                    onAction={(key) => inbox.addTag(String(key))}
+                  >
+                    {inbox.addable.map((tag) => (
+                      <DropdownMenuItem key={tag.id} id={tag.id} textValue={tag.label}>
+                        {tag.label}
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuContent>
+                </DropdownMenuSub>
+              ) : null}
+              {inbox.canPin || assignable.teams.length > 0 || inbox.addable.length > 0 ? (
+                <DropdownMenuSeparator />
+              ) : null}
               {canBook ? (
                 <DropdownMenuItem id="link-lead" data-action="link-lead">
                   {thread.inquiry_id
@@ -630,6 +815,7 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
+        <ChatNotice inbox={inbox} />
         {canBook ? null : (
           <p id={hintId} className="text-[length:var(--text-xs)] text-[color:var(--color-muted)]">
             {detached
@@ -641,13 +827,24 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
         )}
       </header>
 
+      <SummaryPanel
+        state={summary.state}
+        onAnnounce={setAnnouncement}
+        onAgain={() => void summary.ask()}
+        onDismiss={() => {
+          summary.dismiss();
+          queueMicrotask(() => summariseButton.current?.focus());
+        }}
+      />
+
       {notice ? (
         <div className="px-4 pt-3">
           <FormErrorSummary ref={noticeRef} message={notice} />
         </div>
       ) : null}
 
-      <WindowLine open={windowOpen} expiresAt={thread.window_expires_at} />
+      <WindowLine open={windowOpen} />
+      <SendsFromLine locationId={thread.location_id} channel={thread.channel} />
       <p data-announce role="status" aria-live="polite" aria-atomic="true" className="sr-only">
         <span key={announced.n}>{announced.text}</span>
       </p>
@@ -676,51 +873,33 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
       <Messages
         id={id}
         place={place}
+        siteId={thread.website_match?.site_visitor_id}
         onNew={(count) => setAnnouncement(newMessagesWords(count))}
+        notes={notes}
+        me={me}
+        people={members}
+        onNoteGone={() => setFocusAfter((f) => ({ to: 'heading', n: (f?.n ?? 0) + 1 }))}
         first={thread.referral_headline ? <FirstContact headline={thread.referral_headline} /> : null}
       />
 
-      <form
-        className="flex flex-col gap-2 border-t border-[var(--color-line)] p-3"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void sendText();
-        }}
-      >
-        <Textarea
-          aria-label={t('inbox.composer', 'Message')}
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          disabled={!canSend}
-          aria-describedby={windowOpen || detached ? undefined : reasonId}
-          rows={2}
-          className="min-h-16"
-        />
-        {windowOpen || detached ? null : (
-          <p id={reasonId} className="text-[length:var(--text-sm)] text-[color:var(--color-muted)]">
-            {t('inbox.composer.closedReason', 'Typing is off because the reply window has closed.')}
-          </p>
-        )}
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          <Button
-            // with the window closed a template is the only way to write: it is the main button then
-            variant={windowOpen ? 'outline' : 'default'}
-            data-action="send-template"
-            isDisabled={detached}
-            onPress={() => setTemplates({ reason: null })}
-          >
-            {t('inbox.sendTemplate', 'Send a template')}
-          </Button>
-          <Button
-            type="submit"
-            variant={windowOpen ? 'default' : 'outline'}
-            isDisabled={!canSend || sending || text.trim() === ''}
-          >
-            <Icon icon={Send} name="Send" className="size-4 rtl:-scale-x-100" />
-            {t('inbox.send', 'Send')}
-          </Button>
-        </div>
-      </form>
+      <Composer
+        id={id}
+        locationId={thread.location_id}
+        windowOpen={windowOpen}
+        canSend={canSend}
+        detached={detached}
+        people={members}
+        me={me}
+        peopleFailed={assignable.failed}
+        notesOff={notesOff}
+        sending={sending}
+        send={sendBody}
+        onTemplate={() => setTemplates({ reason: null })}
+        templateDisabled={detached}
+        onNotice={setNotice}
+        onAnnounce={setAnnouncement}
+        reasonId={reasonId}
+      />
 
       {templates ? (
         <Suspense fallback={null}>
@@ -729,6 +908,8 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
             reason={templates.reason}
             optedOut={thread.opted_out === true}
             detached={detached}
+            contactId={thread.contact_id}
+            locationName={locations.nameOf(thread.location_id)}
             send={(body) => reply(body)}
             onClose={() => setTemplates(null)}
           />

@@ -14,6 +14,7 @@ import { composeApi } from '../../src/app/compose.ts';
 import { TestClock } from '../../src/platform/clock/index.ts';
 import { loadConfig } from '../../src/platform/config/index.ts';
 import { sequence } from '../../src/platform/feed/index.ts';
+import { createFiles, type Files } from '../../src/platform/files/index.ts';
 import type { ApiServer } from '../../src/platform/http/server.ts';
 import { createEmailCodeProvider, type IdentityKeys } from '../../src/platform/identity/index.ts';
 import { uuidv7 } from '../../src/platform/ids.ts';
@@ -153,6 +154,8 @@ export interface World {
   logs: string[];
   /** the identity keys of this API, to make people who can sign in */
   keys: IdentityKeys;
+  /** the API's one files helper (the same folder and key), to store the file a route answers */
+  files: Files;
   A: Clinic;
   B: Clinic;
   stop(): Promise<void>;
@@ -195,6 +198,8 @@ export async function startWorld(o: { mailer?: Mailer; env?: Record<string, stri
   } as NodeJS.ProcessEnv);
   const many = { copies: 1, partnerPerMinute: 1e6, clientShare: 1, uiPerMinute: 1e6, preAuthPerMinute: 1e6 };
   const signingKey = generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey.export({ format: 'jwk' });
+  const filesKey = randomBytes(32);
+  const files = createFiles({ dir: join(dir, 'files'), encryptionKey: filesKey });
   const { server, runtime, permissions } = composeApi({
     db: t.db,
     clock,
@@ -204,7 +209,7 @@ export async function startWorld(o: { mailer?: Mailer; env?: Record<string, stri
       ...loaded,
       identity: keys,
       http: { ...loaded.http, rateLimit: many, webhookParkKey: 'p'.repeat(48) },
-      files: { root: join(dir, 'files'), encryptionKey: randomBytes(32) },
+      files: { root: join(dir, 'files'), encryptionKey: filesKey },
       serviceTokens: {
         issuer: 'https://id.test.invalid',
         audience: 'crm-api',
@@ -221,7 +226,7 @@ export async function startWorld(o: { mailer?: Mailer; env?: Record<string, stri
   });
   const base = `http://127.0.0.1:${await server.listen()}`;
   const demos = await seedAllDemos({ db: t.db, clock, keys });
-  const world = { t, server, base, clock, runtime, permissions, root, logs, keys };
+  const world = { t, server, base, clock, runtime, permissions, root, logs, keys, files };
   const clinics: Clinic[] = [];
   for (const [i, demo] of demos.entries())
     clinics.push(await fill(world, demo.tenantId, i, DEMO_MARKETS[i]?.countryCode as string));
@@ -294,6 +299,25 @@ async function fill(
   const conversation = await one(
     `select id from conversation.conversation where tenant_id = $1 and contact_id = '${contact}'`,
   );
+  // M15-S111: a photo the customer sent in that conversation, saved through the files helper, for its media route
+  const mediaMessage = uuidv7();
+  const photo = Buffer.from(`synthetic photo ${country}`);
+  await insert('conversation.message_stub', {
+    id: mediaMessage,
+    conversation_id: conversation,
+    direction: 'inbound',
+    sent_at: now,
+    created_at: now,
+    content_kind: 'image',
+    media_status: 'stored',
+    media_mime: 'image/jpeg',
+    media_bytes: photo.length,
+    media_key: `conversation-media/${mediaMessage}`,
+  });
+  await w.files.put(tenantId, `conversation-media/${mediaMessage}`, photo);
+  // M15-DEL1: a role and a kind of resource of the clinic, for their usage routes
+  const role = await one('select id from iam.role where tenant_id = $1 order by name');
+  const resourceType = await one('select id from platform.resource_type where tenant_id = $1 order by id');
   const task = await one('select id from task.task where tenant_id = $1 order by id');
   const stage = await one('select id from inquiry.stage where tenant_id = $1 order by position');
   // M16-09: one stage of each clinic counts as qualified, so GET /v1/reports/campaigns/qualified-stages names a record of the clinic
@@ -417,6 +441,38 @@ async function fill(
     tag_id: tag,
     added_at: now,
     added_by_origin: 'user',
+  });
+  // M15-IX group A: a team with the administrator in it, a chat tag and the administrator's "available" switch, so the
+  // inbox lists (GET /v1/teams, /v1/conversation-tags, /v1/inbox/availability) name a record of the clinic
+  const team = await insert('conversation.team', {
+    name: `Synthetic team ${country}`,
+    created_at: now,
+    updated_at: now,
+  });
+  await insert('conversation.team_member', {
+    team_id: team,
+    membership_id: adminMembershipId,
+    added_at: now,
+  });
+  await insert('conversation.chat_tag', { label: `Synthetic ${country}`, created_at: now, updated_at: now });
+  await insert('conversation.agent_availability', {
+    membership_id: adminMembershipId,
+    available: true,
+    updated_at: now,
+  });
+  // M15-IX group B: a staff note on the conversation and a quick reply, so GET /v1/conversations/{id}/notes and
+  // GET /v1/quick-replies name a record of the clinic (synthetic words only)
+  await insert('conversation.note', {
+    conversation_id: conversation,
+    author_membership_id: adminMembershipId,
+    body: `Synthetic note ${country}`,
+    created_at: now,
+  });
+  await insert('conversation.quick_reply', {
+    shortcut: `synthetic-${country.toLowerCase()}`,
+    body: `Synthetic quick reply ${country}`,
+    created_at: now,
+    updated_at: now,
   });
   const field = await insert('platform.field_definition', {
     entity_type: 'contact',
@@ -744,16 +800,22 @@ async function fill(
       ['/v1/referrers/', { id: referrer }],
       ['/v1/members/', { id: adminMembershipId }],
       ['/v1/custom-field-definitions/', { id: field }],
+      // M15-DEL1: the usage of one option of a choice field
+      ['/v1/custom-field-definitions/{id}/options/', { id: choiceField, option_id: 'synthetic_option' }],
+      ['/v1/roles/', { id: role }],
       ['/v1/tracking/websites/', { id: website }],
       ['/v1/tracking/url-values/', { name: 'synthetic_theme' }],
       ['/v1/tracking/value-maps/', { id: valueMap }],
       ['/v1/tracking/source-rules/', { id: sourceRule }],
       ['/v1/reports/campaigns/costs/', { id: campaignCost }],
       ['/v1/tasks/', { id: task }],
-      ['/v1/conversations/', { id: conversation }],
+      ['/v1/conversations/', { id: conversation, messageId: mediaMessage }],
       ['/v1/deals/', { id: deal }],
       ['/v1/locations/', { id: location }],
       ['/v1/notification-types/', { code: 'reminder' }],
+      // M15-IX group C: a provider and a job are codes every business has (its own AI set-up), not records
+      ['/v1/ai/keys/', { provider: 'openai' }],
+      ['/v1/ai/jobs/', { job: 'summary' }],
       ['/v1/workflows/', { id: workflow, version: '1', run_id: run }],
       ['/v1/exports/', { id: exported, name: 'manifest.json' }],
       ['/v1/service-clients/', { id: client.id }],
@@ -761,6 +823,7 @@ async function fill(
       ['/v1/saved-views/', { id: view }],
       ['/v1/scheduling/services/', { id: service }],
       ['/v1/scheduling/resources/', { id: resource }],
+      ['/v1/scheduling/resource-types/', { id: resourceType }],
       ['/v1/scheduling/locations/', { id: location }],
       ['/v1/bookings/', { id: booking }],
       ['/v1/integrations/unite/connections/', { id: unite }],
@@ -769,6 +832,8 @@ async function fill(
       ['/v1/integrations/hosted-forms/', { id: form }],
       ['/v1/integrations/lead-sources/', { id: leadSource }],
       ['/v1/integrations/lead-attention/', { id: webhookEntry, inbox_id: webhookEntry }],
+      // M15-L3/L4: the Lead log lists the same incoming-webhook entry (its id is the log's id)
+      ['/v1/lead-log/', { id: webhookEntry }],
       ['/v1/integrations/lead-ads/routes/', { id: pageRoute, formId: '2310001' }],
       ['/v1/integrations/lead-ads/pages/', { id: page }],
       ['/v1/integrations/lead-ads/pages/requests/', { id: pageRequest }],

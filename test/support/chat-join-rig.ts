@@ -12,6 +12,7 @@
 //   inbound.whatsapp_tap (tenant_id, code_hash, website_id, visit, created_at, expires_at)
 //   conversation.conversation_visit (tenant_id, conversation_id, visit, click_ids, clicked_at, joined_at)
 //   the code is 10 characters of `0123456789ABCDEFGHJKMNPQRSTVWXYZ`, written XXXXX-XXXXX, found anywhere in a text message
+
 import { generateKeyPairSync, randomBytes } from 'node:crypto';
 import type { Client } from 'pg';
 import { type ComposedApi, composeApi } from '../../src/app/compose.ts';
@@ -26,6 +27,7 @@ import { connectRoute, createWhatsAppConnection, storeInboxEntry } from '../../s
 import { enqueueInboxProcessing } from '../../src/platform/inbound/process.ts';
 import { addWebsite, type WebsiteView } from '../../src/platform/inbound/websites.ts';
 import { createLogger } from '../../src/platform/log/index.ts';
+import { setChatLeads } from '../../src/platform/messaging/chat-leads.ts';
 import { fingerprintKeys } from '../../src/platform/retention/index.ts';
 import { createLocation } from '../../src/platform/tenancy/locations.ts';
 import { WorkerPool } from '../../src/platform/work/index.ts';
@@ -81,7 +83,11 @@ export interface JoinRig {
   ctx(tx: TenantTx): never;
   /** a second raw client (for a statement that waits while pg is busy) */
   pg2(): Promise<Client>;
-  tenant(label: string, country?: 'AE' | 'IN'): Promise<Tenant>;
+  /**
+   * A business with a connected WhatsApp number. `chatLeads: false` turns off "make leads from new WhatsApp chats" (on by default,
+   * M15-S7-4) for a test that is about something else and counts leads, events or versions.
+   */
+  tenant(label: string, country?: 'AE' | 'IN', o?: { chatLeads?: boolean }): Promise<Tenant>;
   site(tn: Tenant, o?: { origins?: string[]; name?: string }): Promise<WebsiteView>;
   /** POST /v1/public/websites/:key/whatsapp-taps */
   tap(
@@ -111,6 +117,8 @@ export interface JoinRig {
       /** the id the inbox stores it under (default: the message id); two entries with one message id make a redelivery that dedupe does not catch */
       vendorEventId?: string;
       type?: 'text' | 'button';
+      /** M15-WA-M: a message that is not text, as the provider's type and its own object (replaces `type` and `text`) */
+      media?: { type: string; [field: string]: unknown };
       referral?: Record<string, string>;
       name?: string;
     },
@@ -160,7 +168,13 @@ export const STAFF = [
 /** STAFF with the right to change a lead: what linking a chat to a lead needs to FILL the lead (the link itself needs only STAFF) */
 export const EDITOR = [...STAFF, 'inquiries.manage'];
 
-export async function startJoinRig(now = '2026-12-25T09:00:00Z'): Promise<JoinRig> {
+/** M15-S111: the rig's files folder and key (a test that reads saved media writes to the same place with `createFiles`) */
+export const RIG_FILES_KEY = Buffer.alloc(32, 9);
+
+export async function startJoinRig(
+  now = '2026-12-25T09:00:00Z',
+  o: { filesRoot?: string } = {},
+): Promise<JoinRig> {
   const clock = new TestClock(now);
   const logged: string[] = [];
   const t = await createTestDb({ appPoolSize: 12 });
@@ -175,7 +189,12 @@ export async function startJoinRig(now = '2026-12-25T09:00:00Z'): Promise<JoinRi
     correlationId: 'chat-join',
   });
   const erasureKey = Buffer.alloc(32, 7);
-  const config = loadConfig({ CRM_ERASURE_FINGERPRINT_KEY: erasureKey.toString('base64') });
+  const config = loadConfig({
+    CRM_ERASURE_FINGERPRINT_KEY: erasureKey.toString('base64'),
+    ...(o.filesRoot
+      ? { NODE_ENV: 'test', FILES_ROOT: o.filesRoot, FILES_ENCRYPTION_KEY: RIG_FILES_KEY.toString('base64') }
+      : {}),
+  });
   // one balancer hop is believed, so a test names the source of a request with X-Forwarded-For
   config.http = { ...config.http, port: 0, trustProxyHops: 1 };
   // API clients: a token endpoint and a bearer verifier on a key of this run
@@ -221,8 +240,10 @@ export async function startJoinRig(now = '2026-12-25T09:00:00Z'): Promise<JoinRi
       clients.push(c);
       return c;
     },
-    async tenant(label, country = 'AE') {
+    async tenant(label, country = 'AE', o = {}) {
       const tn = await makeTenant(t.db, label, country);
+      if (o.chatLeads === false)
+        await t.db.withTenant(tn.tenantId, (tx) => setChatLeads(tx, clock, false, null));
       const n = `${++seq}-${uuidv7()}`;
       const routeId = await t.db.withConnector(tn.tenantId, (tx) =>
         connectRoute(tx, 'gallabox', `digest-join-${n}`),
@@ -297,10 +318,14 @@ export async function startJoinRig(now = '2026-12-25T09:00:00Z'): Promise<JoinRi
         whatsapp: {
           from: m.from,
           time: at.toISOString(),
-          type,
-          ...(type === 'text'
-            ? { text: { body: m.text ?? 'hello there' } }
-            : { button: { text: 'Yes', payload: 'x' } }),
+          ...(m.media
+            ? m.media
+            : {
+                type,
+                ...(type === 'text'
+                  ? { text: { body: m.text ?? 'hello there' } }
+                  : { button: { text: 'Yes', payload: 'x' } }),
+              }),
           ...(m.referral ? { referral: m.referral } : {}),
         },
         contact: { name: m.name ?? `Join Synthetic ${m.from.slice(-4)}` },

@@ -4,35 +4,51 @@
 import type { RouteObject } from 'react-router';
 
 export const routes: Record<string, NonNullable<RouteObject['lazy']>> = {
-  '/settings/workspace/operator-access': () => import('./operator-access.tsx'),
-  '/settings/workspace/usage': () => import('./usage.tsx'),
-  '/settings/workspace/billing': () => import('./billing.tsx'),
-  '/settings/workspace/locations': () => import('./locations.tsx'),
-  '/settings/lead-settings/stages': () => import('./stages.tsx'),
-  '/settings/lead-settings/sources': () => import('./sources.tsx'),
-  '/settings/lead-settings/lost-reasons': () => import('./lost-reasons.tsx'),
-  '/settings/customisation/custom-fields': () => import('./custom-fields.tsx'),
-  '/settings/customisation/words': () => import('./words.tsx'),
-  '/settings/account/profile': () => import('./profile.tsx'),
-  '/settings/account/second-factor': () => import('./second-factor.tsx'),
-  '/settings/account/sign-in-policy': () => import('./sign-in-policy.tsx'),
-  '/settings/account/ip-restrictions': () => import('./ip-restrictions.tsx'),
-  '/settings/data/saved-views': () => import('./saved-views.tsx'),
-  '/settings/data/held-records': () => import('./held-records.tsx'),
-  '/settings/data/erasure-review': () => import('./erasure-review.tsx'),
-  '/settings/lead-settings/referrers': () => import('./referrers.tsx'),
-  '/settings/lead-settings/inactivity': () => import('./inactivity.tsx'),
+  '/settings/workspace/operator-access': () =>
+    import('./small-pages').then((m) => ({ Component: m.OperatorAccess })),
+  '/settings/workspace/usage': () => import('./small-pages').then((m) => ({ Component: m.Usage })),
+  '/settings/workspace/billing': () => import('./small-pages').then((m) => ({ Component: m.Billing })),
+  '/settings/workspace/locations': () => import('./small-pages').then((m) => ({ Component: m.Locations })),
+  '/settings/workspace/booking-setup': () =>
+    import('./small-pages').then((m) => ({ Component: m.BookingSetup })),
+  '/settings/lead-settings/stages': () => import('./small-pages').then((m) => ({ Component: m.Stages })),
+  '/settings/lead-settings/sources': () => import('./small-pages').then((m) => ({ Component: m.Sources })),
+  '/settings/lead-settings/lost-reasons': () =>
+    import('./small-pages').then((m) => ({ Component: m.LostReasons })),
+  '/settings/customisation/custom-fields': () =>
+    import('./small-pages').then((m) => ({ Component: m.CustomFields })),
+  '/settings/customisation/words': () => import('./small-pages').then((m) => ({ Component: m.Words })),
+  '/settings/customisation/tags': () => import('./small-pages').then((m) => ({ Component: m.Tags })),
+  '/settings/account/profile': () => import('./small-pages').then((m) => ({ Component: m.Profile })),
+  '/settings/account/second-factor': () =>
+    import('./small-pages').then((m) => ({ Component: m.SecondFactor })),
+  '/settings/account/sign-in-policy': () =>
+    import('./small-pages').then((m) => ({ Component: m.SignInPolicy })),
+  '/settings/account/ip-restrictions': () =>
+    import('./small-pages').then((m) => ({ Component: m.IpRestrictions })),
+  '/settings/data/saved-views': () => import('./small-pages').then((m) => ({ Component: m.SavedViews })),
+  '/settings/data/held-records': () => import('./small-pages').then((m) => ({ Component: m.HeldRecords })),
+  '/settings/data/erasure-review': () =>
+    import('./small-pages').then((m) => ({ Component: m.ErasureReview })),
+  '/settings/data/lead-log': () => import('./lead-log.tsx'),
+  '/settings/lead-settings/referrers': () =>
+    import('./small-pages').then((m) => ({ Component: m.Referrers })),
+  '/settings/lead-settings/inactivity': () =>
+    import('./small-pages').then((m) => ({ Component: m.Inactivity })),
+  '/settings/inbox/setup': () => import('./small-pages').then((m) => ({ Component: m.InboxSetup })),
+  '/settings/ai/assistant': () => import('./small-pages').then((m) => ({ Component: m.AiAssistant })),
 };
 
 // Pages that came out of Settings into the side menu (M16-07a); the files stay here, the routes answer at the new
 // addresses. The old addresses are redirected by nav/legacy.ts.
 export const movedRoutes: Record<string, NonNullable<RouteObject['lazy']>> = {
   '/team/people': () => import('./team.tsx'),
-  '/team/roles': () => import('./roles.tsx'),
-  '/team/field-visibility': () => import('./field-visibility.tsx'),
-  '/products': () => import('./products.tsx'),
+  '/team/roles': () => import('./small-pages').then((m) => ({ Component: m.Roles })),
+  '/team/field-visibility': () => import('./small-pages').then((m) => ({ Component: m.FieldVisibility })),
+  '/products': () => import('./small-pages').then((m) => ({ Component: m.Products })),
   '/automations/workflows': () => import('../automations/page.tsx'),
-  '/automations/standard-messages': () => import('./notification-types.tsx'),
+  '/automations/standard-messages': () =>
+    import('./small-pages').then((m) => ({ Component: m.NotificationTypes })),
   '/developers/webhooks': () => import('./webhooks.tsx'),
   '/developers/api-clients': () => import('./api-usage.tsx'),
 };
@@ -44,7 +60,8 @@ export const integrationRoutes: Record<string, NonNullable<RouteObject['lazy']>>
   '/integrations/overview': () => import('./integrations.tsx'),
   '/integrations/unite': () => import('./unite.tsx'),
   '/integrations/whatsapp': () => import('./whatsapp.tsx'),
+  '/integrations/website-tracking': () => import('./website-tracking.tsx'),
   '/integrations/lead-forms': () => import('./lead-forms.tsx'),
   '/integrations/incoming': () => import('../integrations/incoming.tsx'),
-  '/integrations/attention': () => import('./attention.tsx'),
+  '/integrations/attention': () => import('./small-pages').then((m) => ({ Component: m.Attention })),
 };

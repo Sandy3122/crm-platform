@@ -7,7 +7,8 @@
 //     made at the provider, never by us. An `UNKNOWN` category is stored as MARKETING, an `UNKNOWN` status as DISABLED.
 //     A template that became stricter (`applyMetaCategory`) calls the task port once, with a change name unique per
 //     change, so the one admin alert is raised for every genuine change. The CRM never relabels a template or a send.
-//     A provider template the registry does not have is registered blocked until staff set its platform category.
+//     A provider template the registry does not have is registered with its real status and category, its platform
+//     category taken from WhatsApp's (M15-TPL); staff may override it while it awaits one.
 //   * health: one `health()` read. A refused key is unhealthy at once; three failed reads in a row (a 429 storm or an
 //     outage) are unhealthy; unhealthy alerts once and pauses the connection's sends once (after the commit); the first
 //     good read clears it with one alert and never resumes the sends (staff's action). A falling quality or tier alerts
@@ -25,9 +26,12 @@ import type { Database, Selectable, TenantTx } from '../db/index.ts';
 import type { WhatsAppTemplateTable } from '../db/schema.ts';
 import { isUuid, uuidv7 } from '../ids.ts';
 import {
+  activeChannelClaim,
   applyMetaCategory,
   canSendTemplate,
+  platformCategoryFor,
   registerTemplate,
+  settleTemplateCategory,
   updateTemplateStatus,
 } from '../inbound/index.ts';
 import type { Counter, Logger, MetricsRegistry } from '../log/index.ts';
@@ -36,6 +40,7 @@ import { outsideKind } from '../tenancy/outside.ts';
 import { enqueue, type Outcome, type WorkContext, type WorkKind, type WorkRegistry } from '../work/index.ts';
 import { isMessagingError } from './errors.ts';
 import { MESSAGING_SILENCE_KIND, scheduleSilenceCheck } from './silence.ts';
+import { shapeToParams } from './template-shape.ts';
 import {
   type ChannelHealth,
   type MessageStatusRead,
@@ -123,6 +128,12 @@ export interface MessagingCheckDeps {
   ownWebhookId?(tx: TenantTx, connectionId: string): Promise<string | undefined>;
   /** Pause the connection's sends; called after the item's commit, never with "resume" */
   pauseConnection(a: { tenantId: string; connectionId: string }): Promise<void>;
+  /**
+   * M15-S5: claim the channel of a connection that waits for its proof (connection.ts `claimProvenChannel`). Called after
+   * the item's commit, and ONLY right after this item read, with the connection's own keys, a template naming the channel.
+   * Absent: nothing is claimed here (a registry built without the connection service).
+   */
+  claimChannel?(a: { tenantId: string; connectionId: string }): Promise<string>;
   /**
    * Rotate the connection's webhook token (a new callback URL registered at the provider). Called OUTSIDE any
    * transaction (it opens its own). 'unavailable' when this process cannot rotate (no public base URL or no secrets).
@@ -510,7 +521,7 @@ export function templateSyncKind(deps: MessagingCheckDeps): WorkKind {
     leaseMs: 180_000,
     timeoutMs: 120_000,
     handler: guardedHandler(deps, 'template_sync', rearm, async (ctx, connectionId) => {
-      const opened = await open(ctx, deps, connectionId, async () => undefined);
+      const opened = await open(ctx, deps, connectionId, waitsForProof);
       if (!opened.go) return opened.outcome;
       const { channel } = opened;
       const log = deps.logger.with({ tenantId: ctx.item.tenantId, correlationId: ctx.item.id });
@@ -543,6 +554,18 @@ export function templateSyncKind(deps: MessagingCheckDeps): WorkKind {
           ref_id: connectionId,
           count: result.read,
         });
+        // M15-S5: a connection that waits for its proof asks its own keys once more whether a template names the channel
+        // (a Template.Status event triggers this sync, so a template added in Gallabox is seen soon); one call, waiting only
+        if (opened.extra && deps.claimChannel) {
+          let proven = false;
+          try {
+            proven = (await channel.health()).ok;
+          } catch (e) {
+            if (!isMessagingError(e)) throw e;
+          }
+          if (proven)
+            await claimAfterProof(deps, log, counter, { tenantId: ctx.item.tenantId, connectionId });
+        }
       }
       return { status: 'done' };
     }),
@@ -561,13 +584,20 @@ const sendable = (t: {
     effectiveCategory: t.effective_category,
   }).allowed;
 
-/** Writes the provider's list into the registry of one connection. The template sync uses it, and the move (M12-02e). */
+/**
+ * Writes the provider's list into the registry of one connection. The template sync uses it, and the move (M12-02e).
+ * `chosen`: the platform category staff already gave a template (the move passes the old clinic's choices); a template
+ * without one takes WhatsApp's category (M15-TPL).
+ */
 export async function applyTemplates(
   deps: Pick<MessagingCheckDeps, 'clock' | 'affectedBookings' | 'tasks'>,
   tx: TenantTx,
   connectionId: string,
   list: readonly ProviderTemplate[],
+  chosen?: (name: string, language: string) => 'transactional' | 'marketing' | undefined,
 ): Promise<{ read: number; registered: number; stricter: number }> {
+  const platformOf = (p: ProviderTemplate) =>
+    chosen?.(p.name, p.language) ?? platformCategoryFor(categoryOf(p));
   const now = deps.clock.now();
   const rows = await tx.db
     .selectFrom('inbound.whatsapp_template')
@@ -594,59 +624,72 @@ export async function applyTemplates(
     out.read++;
     const row = byKey.get(k);
     if (!row) {
-      // not in the registry: registered as MARKETING and blocked until staff set its platform category
+      // M15-TPL (owner, 2027-01-01): not in the registry: registered with the provider's real status and category, its
+      // platform category taken from WhatsApp's (staff need no extra step). An APPROVED one is sendable at once; any
+      // other status is not. The effective category is the stricter of the two, so a MARKETING one still needs opt-in.
+      const category = categoryOf(p);
       await registerTemplate(
         tx,
         {
           connection_id: connectionId,
           template_name: p.name,
           language: p.language,
-          meta_category: 'MARKETING',
-          meta_status: 'DISABLED',
-          platform_category: 'marketing',
+          meta_category: category,
+          meta_status: statusOf(p),
+          platform_category: platformOf(p),
           provider_template_id: p.providerTemplateId,
           last_synced_at: now,
-          awaiting_platform_category: true,
+          awaiting_platform_category: false,
+          // M15-TPL-SEND: the body and its named variables, so staff can fill them and the reply route can check them
+          ...(p.shape ? { params: JSON.stringify(shapeToParams(p.shape)) } : {}),
         },
         deps.clock,
       );
       out.registered++;
       continue;
     }
-    if (!row.awaiting_platform_category) {
-      const wasSendable = sendable(row);
-      const status = statusOf(p);
-      if (row.meta_status !== status) await updateTemplateStatus(tx, row.id, status, deps.clock);
-      const category = categoryOf(p);
-      const change = await applyMetaCategory(tx, row.id, category, deps.clock);
-      const after = await tx.db
-        .selectFrom('inbound.whatsapp_template')
-        .select(['meta_status', 'platform_category', 'effective_category'])
-        .where('id', '=', row.id)
-        .executeTakeFirstOrThrow();
-      // a template that can no longer carry its sends (PAUSED, REJECTED, DISABLED or a stricter category): staff get
-      // one deadline task per affected booking and the admin one alert, once per transition
-      if (change.becameStricter || (wasSendable && !sendable(after))) {
-        const bookings = await deps.affectedBookings(tx, {
-          connectionId,
-          templateName: p.name,
-          language: p.language,
-        });
-        // a name unique to this change: the one admin alert (and, with deadlinePerChange, each deadline task) is keyed
-        // on it, so a flip back and forth is a new change with its own alert and tasks
-        await deps.tasks.deadlineTasks(tx, {
-          templateId: row.id,
-          becameStricter: true,
-          metaCategory: `${status === 'APPROVED' ? category : status}.${now.getTime()}`,
-          deadlinePerChange: true,
-          bookings,
-        });
-        out.stricter++;
-      }
+    // M15-TPL: a template an earlier sync registered blocked (awaiting its category) settles now, by the same rule, through
+    // the one settle write; then it takes the provider's status and category below like any other. It was never sendable
+    // (DISABLED), so settling it raises no alert.
+    const wasSendable = sendable(row);
+    if (row.awaiting_platform_category) await settleTemplateCategory(tx, row.id, platformOf(p), deps.clock);
+    const status = statusOf(p);
+    if (row.meta_status !== status) await updateTemplateStatus(tx, row.id, status, deps.clock);
+    const category = categoryOf(p);
+    const change = await applyMetaCategory(tx, row.id, category, deps.clock);
+    const after = await tx.db
+      .selectFrom('inbound.whatsapp_template')
+      .select(['meta_status', 'platform_category', 'effective_category'])
+      .where('id', '=', row.id)
+      .executeTakeFirstOrThrow();
+    // a template that can no longer carry its sends (PAUSED, REJECTED, DISABLED or a stricter category): staff get
+    // one deadline task per affected booking and the admin one alert, once per transition
+    if (change.becameStricter || (wasSendable && !sendable(after))) {
+      const bookings = await deps.affectedBookings(tx, {
+        connectionId,
+        templateName: p.name,
+        language: p.language,
+      });
+      // a name unique to this change: the one admin alert (and, with deadlinePerChange, each deadline task) is keyed
+      // on it, so a flip back and forth is a new change with its own alert and tasks
+      await deps.tasks.deadlineTasks(tx, {
+        templateId: row.id,
+        becameStricter: true,
+        metaCategory: `${status === 'APPROVED' ? category : status}.${now.getTime()}`,
+        deadlinePerChange: true,
+        bookings,
+      });
+      out.stricter++;
     }
     await tx.db
       .updateTable('inbound.whatsapp_template')
-      .set({ provider_template_id: p.providerTemplateId, last_synced_at: now })
+      .set({
+        provider_template_id: p.providerTemplateId,
+        last_synced_at: now,
+        // M15-TPL-SEND: the body as the provider lists it now (an edited template gets its new variables); a list that
+        // carries no body leaves the stored one as it is
+        ...(p.shape ? { params: JSON.stringify(shapeToParams(p.shape)) } : {}),
+      })
       .where('id', '=', row.id)
       .execute();
   }
@@ -666,7 +709,14 @@ type Reading =
   /** a refused key: unhealthy at once */
   | { kind: 'fatal'; code: string }
   /** a rate limit, an outage or an inconclusive reading: one step in the streak */
-  | { kind: 'error'; code: string };
+  | { kind: 'error'; code: string }
+  /**
+   * M15-S5 (owner's rule "warn, don't block", 2026-12-30): the keys work but no template names the channel. While the
+   * connection was never proven good (`provenGood`: a Gallabox connection that still waits for its channel claim, or
+   * another with no quality, tier or limit baseline), never good and never a step: the streak and the unhealthy flag
+   * stay, nothing is paused, no alert, and the card warns. Once proven it counts as one error step (review M-3).
+   */
+  | { kind: 'neutral'; code: 'no_templates' };
 
 /**
  * One health read. The Gallabox adapter answers `ok:false` instead of throwing (it hides the code there), so an
@@ -684,6 +734,9 @@ async function readHealth(channel: MessagingChannel): Promise<Reading> {
     return e.code === 'auth_failed' ? { kind: 'fatal', code: e.code } : { kind: 'error', code: e.code };
   }
   if (h.ok) return { kind: 'good', health: h };
+  // M15-S5: an account that lists no template is neutral (neither good nor a step: see Reading). An unreadable list is
+  // `unavailable` and the follow-up read below makes it a step, as an outage is.
+  if (h.problem === 'no_templates') return { kind: 'neutral', code: 'no_templates' };
   try {
     await channel.listTemplates();
     return { kind: 'error', code: 'unavailable' };
@@ -704,7 +757,7 @@ export function healthKind(deps: MessagingCheckDeps): WorkKind {
     leaseMs: 120_000,
     timeoutMs: 60_000,
     handler: guardedHandler(deps, 'health', rearm, async (ctx, connectionId) => {
-      const opened = await open(ctx, deps, connectionId, async () => undefined);
+      const opened = await open(ctx, deps, connectionId, waitsForProof);
       if (!opened.go) return opened.outcome;
       const { channel } = opened;
       const tenantId = ctx.item.tenantId;
@@ -718,6 +771,9 @@ export function healthKind(deps: MessagingCheckDeps): WorkKind {
       );
       counter.inc({ kind: 'health', outcome: reading.kind });
       if (!decided) return { status: 'done' };
+      // M15-S5: a good reading is a template naming the channel, read with the connection's own keys: the proof
+      if (reading.kind === 'good' && opened.extra)
+        await claimAfterProof(deps, log, counter, { tenantId, connectionId });
       // told only after the state is stored
       for (const a of decided.alerts) deps.alert(a);
       if (decided.pause) {
@@ -737,6 +793,82 @@ export function healthKind(deps: MessagingCheckDeps): WorkKind {
       return { status: 'done' };
     }),
   };
+}
+
+/**
+ * M15-S5 (reviews M-3 and H-1): whether the connection was ever proven good, from existing columns only. A Gallabox
+ * connection: its tenant holds the channel's claim (made only on a template naming the channel, read with its own keys);
+ * one that still waits for that proof never was, whatever templates it synced. Any other connection: a baseline from a
+ * good reading (quality, tier or limit).
+ */
+async function provenGood(
+  tx: TenantTx,
+  connectionId: string,
+  s: { quality_rating: string | null; tier: string | null; broadcast_limit: number | null },
+): Promise<boolean> {
+  const c = await tx.db
+    .selectFrom('inbound.whatsapp_connection')
+    .select(['provider', 'provider_channel_id'])
+    .where('id', '=', connectionId)
+    .executeTakeFirst();
+  if (c?.provider === 'gallabox')
+    return !!c.provider_channel_id && (await activeChannelClaim(tx, c.provider_channel_id)) !== undefined;
+  return s.quality_rating !== null || s.tier !== null || s.broadcast_limit !== null;
+}
+
+/**
+ * M15-S5: whether this connection waits for its channel proof: a Gallabox connection whose channel the tenant does not
+ * claim (its own claims only, RLS; the one query is `activeChannelClaim`).
+ */
+async function waitsForProof(tx: TenantTx, connectionId: string): Promise<boolean> {
+  const c = await tx.db
+    .selectFrom('inbound.whatsapp_connection')
+    .select(['provider', 'provider_channel_id'])
+    .where('id', '=', connectionId)
+    .executeTakeFirst();
+  if (c?.provider !== 'gallabox' || !c.provider_channel_id) return false;
+  return (await activeChannelClaim(tx, c.provider_channel_id)) === undefined;
+}
+
+/** M15-S5 (review L-5): when the refused-claim line of each connection was last written, in this process (bounded). */
+const refusalLogged = new Map<string, number>();
+const REFUSAL_LOG_EVERY_MS = 60 * 60_000;
+function refusalLogDue(clock: Clock, connectionId: string): boolean {
+  const now = clock.now().getTime();
+  const last = refusalLogged.get(connectionId);
+  if (last !== undefined && now - last < REFUSAL_LOG_EVERY_MS) return false;
+  if (refusalLogged.size >= 10_000) refusalLogged.clear();
+  refusalLogged.set(connectionId, now);
+  return true;
+}
+
+/** M15-S5: after the commit, the claim of a channel just proven with the connection's own keys; never throws. */
+async function claimAfterProof(
+  deps: MessagingCheckDeps,
+  log: ReturnType<Logger['with']>,
+  counter: Counter,
+  a: { tenantId: string; connectionId: string },
+): Promise<void> {
+  if (!deps.claimChannel) return;
+  try {
+    const outcome = await deps.claimChannel(a);
+    counter.inc({ kind: 'channel_claim', outcome });
+    // refused (another business holds it): a code for operations only; at most once an hour per connection (review
+    // L-5), since every health check and sync of a waiting connection asks again; the counter still counts each one
+    if (outcome === 'claimed' || (outcome === 'refused' && refusalLogDue(deps.clock, a.connectionId)))
+      log.info('messaging.channel_claim', {
+        ref_type: 'messaging_connection',
+        ref_id: a.connectionId,
+        outcome,
+      });
+  } catch (e) {
+    counter.inc({ kind: 'channel_claim', outcome: 'error' });
+    log.warn('messaging.channel_claim_failed', {
+      ref_type: 'messaging_connection',
+      ref_id: a.connectionId,
+      error_code: codeOf(e),
+    });
+  }
 }
 
 /** The connection's health row, locked; made on first use. */
@@ -759,10 +891,22 @@ async function applyHealth(
   tx: TenantTx,
   tenantId: string,
   connectionId: string,
-  reading: Reading,
+  read: Reading,
 ): Promise<HealthDecision> {
   const now = deps.clock.now();
   const s = await lockHealth(deps, tx, connectionId);
+  let reading = read;
+  if (reading.kind === 'neutral' && (await provenGood(tx, connectionId, s)))
+    reading = { kind: 'error', code: 'unavailable' };
+  if (reading.kind === 'neutral') {
+    // M15-S5: only the time of the check changes; the streak, the flag and the readings stay; no alert, no pause
+    await tx.db
+      .updateTable('inbound.connection_health')
+      .set({ last_checked_at: now, updated_at: now })
+      .where('connection_id', '=', connectionId)
+      .execute();
+    return { alerts: [], pause: false };
+  }
   const alerts: MessagingCheckAlert[] = [];
   const ids = { tenantId, connectionId };
   let pause = false;

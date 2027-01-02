@@ -25,6 +25,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router';
 import { useSession } from '@/api/session';
 import { LoadingState, OfflineBanner } from '@/components/patterns/states';
 import { Badge, type BadgeProps } from '@/components/ui/badge';
@@ -36,12 +37,15 @@ import { formatDateTime } from '@/lib/format';
 import { ConfirmDialog } from '@/records/confirm-dialog';
 import { EmptyPlace } from '@/records/display';
 import { FormSheet } from '@/records/form-sheet';
+import { textLink } from '@/records/link-style';
 import { useLocations } from '@/records/lookups';
 import { RecordProblem } from '@/records/record-states';
 import { num, t } from '@/records/t';
 import { SettingsPage } from './frame';
 import { Fact } from './unite-parts';
 import { placeLocationId } from './unite-rules';
+import { TRACKING_PATH } from './website-tracking-rules';
+import { ChatLeadsPanel } from './whatsapp-chat-leads';
 import {
   type Connection,
   type ConnectionRequest,
@@ -52,10 +56,19 @@ import {
   useRequest,
   useWhatsAppWrite,
 } from './whatsapp-data';
-import { ConnectForm } from './whatsapp-forms';
+import { ConnectForm, RegionSetting } from './whatsapp-forms';
 import { actionsOf, attentionOf } from './whatsapp-rules';
 import { ChecklistFor, ContactTimeSection, LocationsSection, TemplatesFor } from './whatsapp-sections';
-import { doneWords, errorCodeWords, failedWords, isolate, ltr, pendingWords } from './whatsapp-words';
+import {
+  doneWords,
+  errorCodeWords,
+  failedWords,
+  isolate,
+  ltr,
+  pendingWords,
+  regionLabel,
+  regionWords,
+} from './whatsapp-words';
 
 const QUIET = 'text-[length:var(--text-sm)] text-[var(--color-muted)]';
 const BANNER =
@@ -270,6 +283,8 @@ function ConnectionCard({
   const place = lookup.placeFor(placeLocationId(connection.location_ids));
   const when = (iso: string | null) => (iso ? formatDateTime(iso, place) : null);
   const [confirming, setConfirming] = useState(false);
+  const [changingRegion, setChangingRegion] = useState(false);
+  const region = connection.region === 'ae' ? 'ae' : 'default';
   const pause = useWhatsAppWrite(connectionAction(connection.id, 'pause'));
   const resume = useWhatsAppWrite(connectionAction(connection.id, 'resume'));
   const rotate = useWhatsAppWrite(connectionAction(connection.id, 'rotate-token'));
@@ -329,6 +344,7 @@ function ConnectionCard({
         <Fact label={t('whatsapp.fact.lastEvent', 'Last message event')}>
           {last ? <bdi>{last}</bdi> : t('whatsapp.fact.noEvent', 'None yet')}
         </Fact>
+        <Fact label={regionLabel()}>{regionWords(region)}</Fact>
         <Fact label={t('whatsapp.fact.quality', 'Number quality')}>
           {quality ?? t('whatsapp.fact.unknown', 'Not reported')}
         </Fact>
@@ -356,6 +372,21 @@ function ConnectionCard({
             {t(
               'whatsapp.rotation.body',
               'Gallabox disabled or deleted this number’s webhook, so messages are not arriving. Register the webhook again.',
+            )}
+          </p>
+        </div>
+      ) : null}
+      {connection.waiting_for_template ? (
+        <div role="status" data-state="waiting-template" className={WARN}>
+          <Icon
+            icon={CircleAlert}
+            name="CircleAlert"
+            className="mt-0.5 size-5 shrink-0 text-[var(--color-warning)]"
+          />
+          <p>
+            {t(
+              'whatsapp.waitingTemplate',
+              'Add one approved template in Gallabox to finish connecting. Messages to this number are received meanwhile; the connection is confirmed at the next check after the template appears.',
             )}
           </p>
         </div>
@@ -433,6 +464,11 @@ function ConnectionCard({
             {t('whatsapp.rotate', 'Register webhook again')}
           </Button>
         ) : null}
+        {actions.remove && !changingRegion ? (
+          <Button variant="outline" size="sm" isDisabled={busy} onPress={() => setChangingRegion(true)}>
+            {t('whatsapp.region.change', 'Change region')}
+          </Button>
+        ) : null}
         {actions.remove ? (
           <Button variant="ghost" size="sm" isDisabled={busy} onPress={() => setConfirming(true)}>
             <Icon icon={Trash2} name="Trash2" className="size-4" />
@@ -440,6 +476,14 @@ function ConnectionCard({
           </Button>
         ) : null}
       </div>
+      {changingRegion ? (
+        <RegionSetting
+          connectionId={connection.id}
+          region={region}
+          isDisabled={busy}
+          onClose={() => setChangingRegion(false)}
+        />
+      ) : null}
       <p className={QUIET}>
         {t(
           'whatsapp.actions.help',
@@ -563,6 +607,12 @@ function WhatsAppPage() {
       {...(list.status === 'success' && connections.length > 0 ? { actions: add } : {})}
     >
       <OfflineBanner />
+      <p className={QUIET} data-link="website-tracking">
+        {t('whatsapp.trackingLink.lead', 'Want to know which website visit a chat came from?')}{' '}
+        <Link to={TRACKING_PATH} className={textLink}>
+          {t('whatsapp.trackingLink.link', 'Set up website tracking')}
+        </Link>
+      </p>
       {tracked.map((x) => (
         <RequestLine key={x.id} tracked={x} phone={phoneOf(x.connectionId)} onSettled={settle} />
       ))}
@@ -625,6 +675,7 @@ function WhatsAppPage() {
           <ContactTimeSection />
         </>
       )}
+      <ChatLeadsPanel />
       <FormSheet
         open={connecting}
         onClose={() => setConnecting(false)}

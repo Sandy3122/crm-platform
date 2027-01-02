@@ -251,7 +251,7 @@ const ruleSchema = obj({
   created_at: S,
   updated_at: S,
 });
-const logSchema = obj({
+const logSchemaFields = obj({
   id: S,
   platform: S,
   channel: S,
@@ -272,6 +272,11 @@ const logSchema = obj({
   currency_sent: NS,
   can_send_again: B,
 });
+// M15-DEL3 (PADR-107): only on a result whose stage was deleted: its name, shown as "<stage_label> (deleted)"
+const logSchema = {
+  ...logSchemaFields,
+  properties: { ...logSchemaFields.properties, stage_label: S, stage_deleted: B },
+} as const;
 const RULE_FIELDS_IN = {
   channel: { type: 'string', enum: ['main', 'whatsapp'] },
   event: S,
@@ -337,6 +342,7 @@ const presentLog = (r: AdResultLogRow) => ({
   channel: r.channel,
   event: r.event,
   stage_id: r.stageId,
+  ...(r.stageLabel !== null ? { stage_label: r.stageLabel, stage_deleted: true } : {}),
   target: r.target,
   state: r.state,
   reason: r.reason,

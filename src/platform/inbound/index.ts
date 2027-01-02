@@ -1,7 +1,7 @@
 // Inbound pipeline (PADR-045, PADR-048): routing, inbox, WhatsApp, hosted forms.
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { Clock } from '../clock/index.ts';
-import type { Insertable, RouterTx, Selectable, TenantTx } from '../db/index.ts';
+import type { Insertable, RouterTx, Selectable, TenantTx, Tx } from '../db/index.ts';
 import { sql } from '../db/index.ts';
 import type {
   InboundRouteTable,
@@ -9,6 +9,7 @@ import type {
   WhatsAppConsentTable,
   WhatsAppTemplateTable,
 } from '../db/schema.ts';
+import { shapeFromParams, type TemplateShape } from '../messaging/template-shape.ts';
 
 // ---------------------------------------------------------------------------
 // Signature verification (criterion a)
@@ -43,6 +44,35 @@ export async function resolveRoute(
     .where('status', '=', 'active')
     .executeTakeFirst();
   return row ? { routeId: row.id, tenantId: row.tenant_id, system: row.system } : null;
+}
+
+/**
+ * M15-S5: the active ownership claims (`gallabox_channel` routes) of these Gallabox channel ids, as channel id -> the
+ * claiming tenant. THE one query for "who holds channel X" (review L-5). In a tenant transaction RLS shows only that
+ * tenant's own claims; through the router (`withRouter`) it shows every tenant's, for the platform's own checks only.
+ */
+export async function activeChannelClaims(
+  tx: { readonly db: Tx },
+  channelIds: readonly string[],
+): Promise<Map<string, { routeId: string; tenantId: string }>> {
+  const ids = channelIds.filter((c) => c.length > 0);
+  if (ids.length === 0) return new Map();
+  const rows = await tx.db
+    .selectFrom('inbound.route')
+    .select(['id', 'tenant_id', 'external_id'])
+    .where('system', '=', 'gallabox_channel')
+    .where('status', '=', 'active')
+    .where('external_id', 'in', ids)
+    .execute();
+  return new Map(rows.map((r) => [r.external_id, { routeId: r.id, tenantId: r.tenant_id }]));
+}
+
+/** The active claim of one channel id (activeChannelClaims), or undefined. */
+export async function activeChannelClaim(
+  tx: { readonly db: Tx },
+  channelId: string,
+): Promise<{ routeId: string; tenantId: string } | undefined> {
+  return (await activeChannelClaims(tx, [channelId])).get(channelId);
 }
 
 /** The other tenants that have, or ever had, this Page or number: ids only, for the platform's own checks, never shown. */
@@ -608,14 +638,27 @@ export async function threadChannelsOf(
   return out;
 }
 
-/** The templates of a connection that may be sent now (approved, not made stricter by Meta), by name and language. */
+/**
+ * The templates of a connection that may be sent now (approved, not made stricter by Meta), by name and language, each
+ * with its body and named variables once the template sync has read them (M15-TPL-SEND; absent before).
+ */
 export async function sendableTemplates(
   tx: TenantTx,
   connectionId: string,
-): Promise<{ name: string; language: string; category: string }[]> {
+): Promise<
+  { name: string; language: string; category: string; metaCategory: string; shape?: TemplateShape }[]
+> {
   const rows = await tx.db
     .selectFrom('inbound.whatsapp_template')
-    .select(['template_name', 'language', 'effective_category', 'platform_category', 'meta_status'])
+    .select([
+      'template_name',
+      'language',
+      'effective_category',
+      'platform_category',
+      'meta_status',
+      'meta_category',
+      'params',
+    ])
     .where('connection_id', '=', connectionId)
     .orderBy('template_name')
     .orderBy('language')
@@ -629,7 +672,42 @@ export async function sendableTemplates(
           platformCategory: r.platform_category,
         }).allowed,
     )
-    .map((r) => ({ name: r.template_name, language: r.language, category: r.effective_category }));
+    .map((r) => {
+      const shape = shapeFromParams(r.params);
+      return {
+        name: r.template_name,
+        language: r.language,
+        category: r.effective_category,
+        metaCategory: r.meta_category,
+        ...(shape ? { shape } : {}),
+      };
+    });
+}
+
+/**
+ * M15-TPL-SEND: the body and named variables of ONE template that may be sent now on the connection; undefined when it
+ * is unknown, not sendable (the send path then refuses it with its own code) or not read by the sync yet.
+ */
+export async function sendableTemplateShape(
+  tx: TenantTx,
+  connectionId: string,
+  templateName: string,
+  language: string,
+): Promise<TemplateShape | undefined> {
+  const r = await tx.db
+    .selectFrom('inbound.whatsapp_template')
+    .select(['effective_category', 'platform_category', 'meta_status', 'params'])
+    .where('connection_id', '=', connectionId)
+    .where('template_name', '=', templateName)
+    .where('language', '=', language)
+    .executeTakeFirst();
+  if (!r) return undefined;
+  const allowed = canSendTemplate({
+    effectiveCategory: r.effective_category,
+    metaStatus: r.meta_status,
+    platformCategory: r.platform_category,
+  }).allowed;
+  return allowed ? shapeFromParams(r.params) : undefined;
 }
 
 // ---------------------------------------------------------------------------
@@ -668,6 +746,38 @@ export async function registerTemplate(
     .returning('id')
     .executeTakeFirstOrThrow();
   return row.id;
+}
+
+/**
+ * M15-TPL (owner, 2027-01-01: "whatever templates got approved we should be able to use it"): the platform category a
+ * template takes from WhatsApp's own category when nobody chose one. UTILITY and AUTHENTICATION are transactional;
+ * MARKETING, and anything else, is marketing (the stricter). The effective category stays the stricter of the two.
+ */
+export const platformCategoryFor = (metaCategory: string): 'transactional' | 'marketing' =>
+  metaCategory === 'UTILITY' || metaCategory === 'AUTHENTICATION' ? 'transactional' : 'marketing';
+
+/**
+ * The one write of a template's platform category; the awaiting flag is cleared in the same update. The template sync
+ * settles only a template that still awaits one (`onlyAwaiting`, the default), so it never overwrites a staff choice.
+ * Staff may change it on any template at any time (M15-TPL-E, owner 2027-01-01; the database trigger keeps only the
+ * rule that the flag never goes back to true). The effective category stays the database's stricter of this and
+ * Meta's, so a template Meta calls MARKETING is never sent as transactional. False when no row was written (with
+ * `onlyAwaiting`: another writer settled it first).
+ */
+export async function settleTemplateCategory(
+  tx: TenantTx,
+  templateId: string,
+  category: 'transactional' | 'marketing',
+  clock: Clock,
+  { onlyAwaiting = true }: { onlyAwaiting?: boolean } = {},
+): Promise<boolean> {
+  let q = tx.db
+    .updateTable('inbound.whatsapp_template')
+    .set({ platform_category: category, awaiting_platform_category: false, updated_at: clock.now() })
+    .where('id', '=', templateId);
+  if (onlyAwaiting) q = q.where('awaiting_platform_category', '=', true);
+  const r = await q.executeTakeFirst();
+  return r.numUpdatedRows > 0n;
 }
 
 export async function updateTemplateStatus(

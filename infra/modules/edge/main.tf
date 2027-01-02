@@ -9,7 +9,8 @@
 
 locals {
   # The paths of the API. Everything else is the staff app (web), which answers 404 for these paths if one ever reached it.
-  api_paths = ["/v1/*", "/webhooks/*"]
+  # /ops-hooks/*: the payment providers' callbacks (Razorpay, Stripe; 05f §51 point 7), on the public address like the webhooks
+  api_paths = ["/v1/*", "/webhooks/*", "/ops-hooks/*"]
 
   target_groups = {
     api = { port = 3000, health_path = "/readyz" }

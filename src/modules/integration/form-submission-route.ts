@@ -144,6 +144,7 @@ export function registerFormSubmissionRoute(
               clock,
               registry,
               correlationId: String(req.id),
+              server: true,
               ...(visitDropped ? { onVisitDropped: visitDropped } : {}),
             },
             { hostedFormId: form.id, submissionId: b.submission_id, ...read, visit: visit.visit },

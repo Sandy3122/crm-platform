@@ -263,15 +263,16 @@ test.describe('sources and lost reasons', () => {
 });
 
 test.describe('locations and integrations', () => {
-  test('locations are listed read only', async ({ page }) => {
+  test('locations are listed with add, edit and delete (M15-DEL-UI)', async ({ page }) => {
     await mockApi(page, { '/v1/locations': page1([location({ currency: 'AED', format_locale: 'en-AE' })]) });
     await page.goto('/settings/workspace/locations');
     const table = page.getByRole('table', { name: 'Locations' });
     await expect(table).toContainText('Test Location Marina');
     await expect(table).toContainText('Asia/Dubai');
     await expect(table).toContainText('AED');
-    await expect(page.getByRole('button', { name: /^Add/ })).toHaveCount(0);
-    await expect(page.getByText(/Adding and changing Locations is not available here yet/)).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Add Location' })).toBeVisible();
+    await expect(table.getByRole('button', { name: 'Edit Test Location Marina' })).toBeVisible();
+    await expect(table.getByRole('button', { name: 'Delete Test Location Marina' })).toBeVisible();
   });
 
   test('the integrations hub never says Connected and carries no secret', async ({ page }) => {

@@ -35,9 +35,12 @@ import {
 import {
   conversationErasureHook,
   conversationMergeMover,
+  INBOX_FOLDERS,
   registerConversationKinds,
   registerConversationPermissions,
   registerConversationRoutes,
+  releaseChatsOf,
+  siteVisitorIdsOfContacts,
   unresolvedIdentityQueue,
 } from '../modules/conversation/index.ts';
 import {
@@ -61,12 +64,14 @@ import {
   registerInquiryPermissions,
   registerInquiryRoutes,
   registerTrackingRoutes,
+  siteVisitorIdsOfLeads,
 } from '../modules/inquiry/index.ts';
 import {
   registerFormSettingsRoutes,
   registerFormSubmissionRoute,
   registerIntegrationPermissions,
   registerIntegrationRoutes,
+  registerLeadLogRoutes,
   registerLeadSourceRoutes,
   registerMetaPageRoutes,
   registerPublicFormRoutes,
@@ -88,6 +93,7 @@ import {
   taskMergeMover,
 } from '../modules/task/index.ts';
 import { checkMetaToken } from '../platform/adresults/index.ts';
+import { createAiService } from '../platform/ai/index.ts';
 import { assertActionPools } from '../platform/automation/registry.ts';
 import { registerWorkflowRoutes } from '../platform/automation/routes.ts';
 import { scrubBookingTextOfContacts } from '../platform/booking/index.ts';
@@ -99,18 +105,24 @@ import { registerFeedPurge } from '../platform/feed/index.ts';
 import { clientUsageWriter, registerClientUsagePurge } from '../platform/http/client-usage-store.ts';
 import { createJoseVerifier } from '../platform/http/identity.ts';
 import { RateLimiter } from '../platform/http/rate-limit.ts';
+import { registerAiSettingsRoutes } from '../platform/http/routes/ai-settings.ts';
+import { registerFieldDeletionRoutes } from '../platform/http/routes/field-deletion.ts';
+import { registerLocationDeletionRoutes } from '../platform/http/routes/location-deletion.ts';
+import { registerSettingDeletionRoutes } from '../platform/http/routes/setting-deletion.ts';
 import { type ApiServer, buildServer, passkeySite } from '../platform/http/server.ts';
 import type { IdentityProvider } from '../platform/identity/index.ts';
 import { createInviteService, type InviteService } from '../platform/identity/invite.ts';
 import type { SignupService } from '../platform/identity/signup.ts';
 import { deleteUnmappedOfContacts, moveUnmappedToSurvivor } from '../platform/inbound/form-map-store.ts';
 import { registerHostedAnswersPurge } from '../platform/inbound/hosted-purge.ts';
+import { createIntakeCounter } from '../platform/inbound/intake-count.ts';
 import {
   clearLeadSourceTestValues,
   registerLeadSourceTestValuesKind,
 } from '../platform/inbound/lead-source-test-kind.ts';
 import { registerRawMessagePurge } from '../platform/inbound/raw-purge.ts';
 import { registerWhatsAppTapPurge } from '../platform/inbound/tap-purge.ts';
+import { deleteSiteVisitsOfIds } from '../platform/inbound/whatsapp-site-visits.ts';
 import {
   createSweepStart,
   notConnectedResolver,
@@ -124,6 +136,7 @@ import {
   assertConnectionRequestKindRegistered,
   assertMessagingKindsRegistered,
   deleteContactTimePreferences,
+  mediaLinkKey,
   moveContactTimePreference,
   registerMessagingKinds,
 } from '../platform/messaging/index.ts';
@@ -143,11 +156,14 @@ import { buildRuntime, type Runtime } from '../platform/runtime/index.ts';
 import { searchTelemetry } from '../platform/search/index.ts';
 import type { SecretStore } from '../platform/secrets/index.ts';
 import { platformKeySet } from '../platform/security/jwt.ts';
+import { uniteHostResolver } from '../platform/settings/index.ts';
 import { registerSavedViewRoutes, type SavedViewSchemas } from '../platform/views/index.ts';
 import { registerWebhookKeySweep } from '../platform/webhooks/index.ts';
 import { googleOAuthClientOf, registerAdResults } from './ad-results.ts';
 import { registerBillingNotices } from './billing-notices.ts';
 import { createBookingReplyWiring } from './booking-reply.ts';
+import { locationDeletable } from './deletion.ts';
+import { FIELD_OWNERS, NAMED_IN_TEXT, settingDeletionRoutes } from './deletion-settings.ts';
 import { feedRules } from './feed-rules.ts';
 import { registerFieldIndexBackfill } from './field-index.ts';
 import { googleSendingOn } from './google-ad-senders.ts';
@@ -180,9 +196,9 @@ import { registerWorkflowVisits } from './workflow-visits.ts';
 
 // The one place that knows every module's view permission and built-in list-filter keys (platform never
 // imports a module, so `platform/views` cannot build this itself). A key's value is 'id' (a UUID) or a fixed
-// list of codes -- never free text (PADR-053:300). Contact, Company, Task, Deal and Conversation have no
-// built-in list filters yet, only the `field_id` custom-field path every entity type gets.
-const SAVED_VIEW_SCHEMAS: SavedViewSchemas = {
+// list of codes -- never free text (PADR-053:300). Company, Task and Deal have no built-in list filters yet, only the
+// `field_id` custom-field path every entity type gets. Exported for the inbox saved-view test (M15-IX-6).
+export const SAVED_VIEW_SCHEMAS: SavedViewSchemas = {
   // the tag filter (PADR-086 point 8): a "list" of people IS a saved view filtered by a tag, so these two keys are
   // what makes a list. Ids only, as every built-in key here: a label never goes in a saved filter or a URL.
   contact: { viewPermission: 'contacts.view', keys: { tag: 'id', without_tag: 'id' } },
@@ -210,8 +226,38 @@ const SAVED_VIEW_SCHEMAS: SavedViewSchemas = {
   },
   task: { viewPermission: 'tasks.view', keys: {} },
   deal: { viewPermission: 'deals.view', keys: {} },
-  conversation: { viewPermission: 'conversations.view', keys: {} },
+  // M15-IX-6: an inbox view is the list route's own query (ids and fixed words): a folder, a team, a chat tag, a status and
+  // the list's tab filters ("true" only), so running one is calling GET /v1/conversations with exactly these values
+  conversation: {
+    viewPermission: 'conversations.view',
+    keys: {
+      folder: INBOX_FOLDERS,
+      team_id: 'id',
+      tag_id: 'id',
+      status: ['open', 'closed'],
+      mine: ['true'],
+      unassigned: ['true'],
+      held: ['true'],
+      needs_reply: ['true'],
+    },
+  },
 };
+
+/**
+ * M15-S7: erasure of a Contact also deletes the unused website visits of the visitor ids their chats and leads carried (kept
+ * under a keyed fingerprint for at most 7 days, inbound.whatsapp_site_visit). Runs before the modules delete the identifier
+ * rows those ids are read from. Without the key nothing was stored (and no erasure runs without it). Counts only.
+ */
+const siteVisitErasureHook =
+  (keys: FingerprintKeys | undefined): ErasureHook =>
+  async (c, e) => {
+    if (!keys || e.erasedIds.length === 0) return { website_visits: 0 };
+    const ids = [
+      ...(await siteVisitorIdsOfContacts(c.tx, e.erasedIds)),
+      ...(await siteVisitorIdsOfLeads(c.tx, e.erasedIds)),
+    ];
+    return { website_visits: await deleteSiteVisitsOfIds(c.tx, keys, ids) };
+  };
 
 /**
  * Erasure of a Contact also removes who-treats-them (M2-08, PADR-033): the projection holds a Contact id per doctor, so
@@ -301,7 +347,13 @@ export function composeRuntime(
   const runtime = buildRuntime(clock);
   const { registry, automation, bus, reporting } = runtime;
   // the inbox processor's identity port (contact and conversation modules); the worker sets the same one
-  runtime.inbound.port = createInboundIdentity({ clock, bus, reporting });
+  // M15-S7: a new chat makes a lead through the same lead intake (late-bound: set below, and again by composeApi)
+  runtime.inbound.port = createInboundIdentity({
+    clock,
+    bus,
+    reporting,
+    intake: () => runtime.inbound.leads?.intake,
+  });
   // confirm by reply (M6-13): the send path's recipient match and the Task the staff side needs
   runtime.inbound.bookingReply = createBookingReplyWiring({
     clock,
@@ -311,11 +363,14 @@ export function composeRuntime(
   registerMessagingKinds(registry, { clock, alert: { silent: () => undefined, recovered: () => undefined } });
   // the one outbound send path (M4-07): the API enqueues sends through it, the worker makes the call; same ports
   registerSendPath(runtime, {
+    db,
     clock,
     logger: send?.logger ?? createLogger({ clock }),
     metrics: new MetricsRegistry(),
     ...(send?.secrets ? { secrets: send.secrets } : {}),
     ...(send?.recipientKey ? { recipientKey: send.recipientKey } : {}),
+    // M15-IX group B (PADR-111): the start of the media links (the API only queues; the worker mints them)
+    ...(send?.publicBaseUrl ? { publicBaseUrl: send.publicBaseUrl } : {}),
   });
   // the connection checks (M4-06): template sync, health, reconcile and the webhook rotation; the API enqueues them (a
   // new connection, a Template.Status event), the worker runs them with the same ports
@@ -400,8 +455,22 @@ export function composeRuntime(
   // M6-07: the engine's notices (a breaker warning or trip, the allowance warnings) become admin-alert Tasks, so a
   // runaway or throttled workflow is something a person is actually told about
   runtime.notices.notify = engineNoticeTasks({ clock, registry });
-  // M6-08: and the member route's own notice, for the automations a removed publisher leaves running
-  runtime.notices.publisherRemoved = publisherRemovedNotices({ clock, registry });
+  // M6-08: and the member route's own notice, for the automations a removed publisher leaves running. The same one hook,
+  // in the removal's transaction, gives the person's open chats back to their team's queue (PADR-108 point 8, M15-IX)
+  const publisherNotices = publisherRemovedNotices({ clock, registry });
+  runtime.notices.publisherRemoved = async (tx, a) => {
+    await publisherNotices(tx, a);
+    await releaseChatsOf(
+      {
+        tx,
+        clock,
+        registry,
+        actor: { actorType: 'system', actorId: null, correlationId: a.correlationId },
+        origin: 'system',
+      },
+      a.membershipId,
+    );
+  };
   // M11-04: the usage notices; the API only queues them (the engine's crossing, the daily sweep), the worker sends
   registerUsageNotices(runtime, { clock });
   // M11-06: the renewal reminders; the API only registers them (the worker arms and sends)
@@ -501,14 +570,31 @@ export function composeApi(deps: {
           mailer: deps.mailer,
           keys: config.identity,
           appOrigin: passkeySite(config.webauthn, config.production).origin,
-          onMailFailure: () => log.error('invite.mail_failed', { error_code: 'mail_failed' }),
+          onMailFailure: (mailCode) =>
+            log.error('invite.mail_failed', { error_code: 'mail_failed', cause_code: mailCode }),
         })
       : undefined;
   const recipientKey = sendRecipientKey(config.retention.fingerprintRootKey);
+  // M15-S2: the Unite hosts, live (console -> server -> built in); the same resolver serves the console's settings page, so a
+  // change made there applies on this process at once and on the workers within the cache window
+  const uniteHosts = uniteHostResolver({
+    db,
+    clock,
+    server: config.unite,
+    onReadError: (code) => log.warn('unite.hosts_read_failed', { error_code: code }),
+  });
+  // M15-IX group C (PADR-110): the one AI gateway of this process, over the business's keys (the secret store), its settings
+  // (the database) and the operator's switches (read live; the console's change applies here at once)
+  const ai = createAiService({
+    db,
+    clock,
+    secrets: deps.secrets,
+    logger: deps.logger ?? createLogger({ clock }),
+  });
   const runtime = composeRuntime(
     db,
     clock,
-    { secrets: deps.secrets, hosts: deps.config.unite },
+    { secrets: deps.secrets, hosts: uniteHosts },
     {
       ...(deps.secrets ? { secrets: deps.secrets } : {}),
       ...(recipientKey ? { recipientKey } : {}),
@@ -544,6 +630,8 @@ export function composeApi(deps: {
     permissions,
     feedRules,
     ...(files ? { files } : {}),
+    // M15-IX group B: the media links' key, from the files encryption key (the worker derives the same one)
+    ...(config.files ? { mediaLinkKey: mediaLinkKey(config.files.encryptionKey) } : {}),
     webhookEndpoints: {
       egress: createWebhookEgress({ clock, localReceivers: config.webhookLocalReceivers ?? [] }),
       secrets: deps.secrets,
@@ -597,7 +685,8 @@ export function composeApi(deps: {
             notices: {
               addressKeys: config.identity,
               mailer: deps.mailer,
-              onMailFailure: () => log.error('second_factor.mail_failed', { error_code: 'mail_failed' }),
+              onMailFailure: (mailCode) =>
+                log.error('second_factor.mail_failed', { error_code: 'mail_failed', cause_code: mailCode }),
             },
           }
         : {}),
@@ -610,7 +699,11 @@ export function composeApi(deps: {
             identityKeys: config.identity,
             mailer: deps.mailer,
             // M17-20/21: the Platform pages (settings, maintenance, e-mail)
-            routes: [opsPlatformRoutes(opsPlatformDepsOf(config, deps.secrets, permissions))],
+            routes: [
+              opsPlatformRoutes(
+                opsPlatformDepsOf(config, deps.secrets, permissions, uniteHosts, ai.switches),
+              ),
+            ],
             // M17-07: "New business" and "New test business" call the commands' functions, then send the admin's invite
             ...(invites && deps.opsBusinesses ? { businesses: deps.opsBusinesses(invites) } : {}),
             // M17-09/10: State and Close account call the commands' functions with the commands' pieces
@@ -673,6 +766,17 @@ export function composeApi(deps: {
     limiter: server.limiter,
     ...(config.identity ? { identityKeys: config.identity } : {}),
   });
+  // M15-DEL1 (PADR-107): what uses a Location, delete it, or move everything to another one and delete it
+  registerLocationDeletionRoutes(server.app, server.pipeline, { clock, registry, kind: locationDeletable() });
+  // M15-DEL2 (PADR-107): stages, lost reasons, sources, Referrers, products and contact tags: usage, delete, move and delete
+  registerSettingDeletionRoutes(server.app, server.pipeline, { clock, registry }, settingDeletionRoutes());
+  // custom fields and options: purge when unused, move the values, or archive (PADR-004 lifecycle)
+  registerFieldDeletionRoutes(server.app, server.pipeline, {
+    clock,
+    registry,
+    owners: FIELD_OWNERS,
+    namedIn: NAMED_IN_TEXT,
+  });
   // the notification types and their cutover controls (M6-12): protected system workflows, changed only here
   registerNotificationRoutes(server.app, server.pipeline, { clock, registry });
   // POST /v1/search (M3-01): Contacts first, through the one search layer. M8-08: the autocomplete; both spend from the
@@ -711,7 +815,7 @@ export function composeApi(deps: {
     inactivity,
   });
   // The tracking settings (M16-03b): websites, URL values, names seen, mappings and source rules, under tracking.manage
-  registerTrackingRoutes(server.app, server.pipeline, { clock, registry });
+  registerTrackingRoutes(server.app, server.pipeline, { clock, registry, limiter: server.limiter });
   // The campaign costs a business types (M16-16): read under reports.view at every Location, typed under tracking.manage
   registerCampaignCostRoutes(server.app, server.pipeline, { clock });
   registerTaskRoutes(server.app, server.pipeline, { clock, registry, permissions, bus });
@@ -724,7 +828,18 @@ export function composeApi(deps: {
     bus,
     reporting,
     ...(runtime.messaging.send ? { sendPath: runtime.messaging.send } : {}),
+    // M15-S111: a message's saved photo, voice note or file
+    files,
+    // M15-IX: the names the "Assign to…" picker shows (the staff's sign-in addresses, the identity helper's one read)
+    ...(invites ? { staffEmails: (tenantId, ids) => invites.signInEmails(tenantId, ids) } : {}),
+    // M15-IX-5: the inbox search spends from the same search bucket and shares the search telemetry (no words)
+    limiter: server.limiter,
+    searchTelemetry: searchMetrics,
+    // M15-IX group C: the inbox's AI actions (summary, reply draft, assist)
+    ai,
   });
+  // M15-IX group C: the business's AI set-up (keys, the model of each job, the automatic replies)
+  registerAiSettingsRoutes(server.app, { pipeline: server.pipeline, clock, ai, limiter: server.limiter });
   // Deals: no business events in M1 (no consumer yet). No subject validator is registered: no vertical owns a subject
   // type yet (dental v1 has none, 05a:424), so subject links answer 404 subject_type_unknown until one does.
   registerDealRoutes(server.app, server.pipeline, { clock, registry, permissions });
@@ -733,6 +848,8 @@ export function composeApi(deps: {
   const keys = config.retention.fingerprintRootKey
     ? fingerprintKeys(config.retention.fingerprintRootKey)
     : undefined;
+  // M15-S7: the inbox matches a website's own visitor id by its keyed fingerprint (the worker sets the same)
+  runtime.inbound.siteVisitKeys = keys;
   // Scheduling configuration (M2-03): services, resources, hours, closures, time off, booking rules. Booking routes: M2-06.
   // Without the erasure key new visits of unknown customers wait (M12-02f): the list of bookings of such a Location says so
   registerSchedulingRoutes(server.app, server.pipeline, {
@@ -784,6 +901,8 @@ export function composeApi(deps: {
   // the incoming webhooks' settings (M16-05 part 05c): sources, their secrets (only in the secret store), the last test, the
   // field map, and the webhook leads that could not be made ("Try again", "Dismiss")
   registerLeadSourceRoutes(server.app, server.pipeline, { db, log, clock, registry, secrets: deps.secrets });
+  // M15-L3/L4 (PADR-106): the lead log, its detail, send again and dismiss
+  registerLeadLogRoutes(server.app, server.pipeline, { clock, registry });
   // Meta lead ads Pages (M5-04): connect, pause, resume, reconnect, remove as asynchronous requests; the Page token only
   // in the secret store
   registerMetaPageRoutes(server.app, server.pipeline, {
@@ -797,6 +916,19 @@ export function composeApi(deps: {
   // the public hosted form (M5-07): no token, the key and the Origin; the tenant from the key's form (router read).
   // Its own rate limiter (as the webhook receivers): rotating sources there cannot evict sign-in or pipeline buckets.
   // The platform's metrics count drops per form id and reason.
+  // M15-L2 (PADR-106): refused and dropped lead attempts, counted in memory and written every 30 seconds; written once more on close
+  const intake = createIntakeCounter({
+    db,
+    clock,
+    registry,
+    onError: (tenantId) =>
+      log.warn('inbound.intake_count_failed', {
+        ref_type: 'tenant',
+        ref_id: tenantId,
+        reason_code: 'write_failed',
+      }),
+  });
+  server.app.addHook('onClose', async () => intake.close());
   registerPublicFormRoutes(server.app, {
     db,
     log,
@@ -804,6 +936,7 @@ export function composeApi(deps: {
     registry,
     limiter: new RateLimiter(clock, config.http.rateLimit),
     metrics,
+    intake,
   });
   // the tracking script's settings (M16-04): no token, the website key and the Origin; the tenant from the key's website.
   // Its own rate limiter: a flood of page views cannot evict the forms', sign-in or pipeline buckets.
@@ -817,6 +950,7 @@ export function composeApi(deps: {
     limiter: new RateLimiter(clock, config.http.rateLimit),
     metrics,
     secrets: deps.secrets,
+    intake,
   });
   registerPublicWebsiteRoutes(server.app, {
     db,
@@ -824,6 +958,8 @@ export function composeApi(deps: {
     clock,
     limiter: new RateLimiter(clock, config.http.rateLimit),
     trackingNames: async (tx) => keptTrackingNames(await loadTracking(tx)),
+    // M15-S7: a website's own visitor id is kept only as a keyed fingerprint
+    fingerprintKeys: keys,
   });
   registerMergeRoutes(server.app, server.pipeline, {
     clock,
@@ -861,6 +997,8 @@ export function composeApi(deps: {
     registry,
     keys,
     hooks: [
+      // M15-S7: first, while the leads and threads still hold the ids the unused website visits are found by
+      siteVisitErasureHook(keys),
       companyErasureHook,
       inquiryErasureHook,
       // M16-11b: after the Inquiry module's part (it deletes the result seeds); waiting results stop, their ids go

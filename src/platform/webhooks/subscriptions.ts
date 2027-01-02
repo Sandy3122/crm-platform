@@ -32,8 +32,8 @@ const CHANGE_TYPES = {
   merged: true,
   erased: true,
   removed_from_scope: true,
-  // the database allows it, nothing writes it
-  deleted: false,
+  // a deleted setting (a Referrer, a booking service, resource or resource type: PADR-107 point 12), the id only
+  deleted: true,
 } as const satisfies Record<ChangeOp, boolean>;
 
 const offered = (all: Record<string, boolean>) => Object.keys(all).filter((k) => all[k] === true);

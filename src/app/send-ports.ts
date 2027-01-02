@@ -51,8 +51,9 @@ import {
 } from '../modules/task/index.ts';
 import type { Clock } from '../platform/clock/index.ts';
 import { isProductionEnv } from '../platform/config/index.ts';
-import { sql, type TenantTx } from '../platform/db/index.ts';
+import { type Database, sql, type TenantTx } from '../platform/db/index.ts';
 import { isUuid } from '../platform/ids.ts';
+import { activeChannelClaim } from '../platform/inbound/index.ts';
 import type { Logger, MetricsRegistry } from '../platform/log/index.ts';
 import {
   earliestByPreference,
@@ -60,6 +61,7 @@ import {
   tenantDefaultPreference,
 } from '../platform/messaging/contact-time.ts';
 import { gallaboxChannelFromSecret } from '../platform/messaging/gallabox.ts';
+import { mintMediaLink } from '../platform/messaging/media-link.ts';
 import {
   type ConsentCategory,
   createSendPath,
@@ -68,6 +70,7 @@ import {
   type SendDeps,
   type StaffTaskRequest,
   sendKind,
+  sendMediaKind,
   sendSweepKind,
 } from '../platform/messaging/send.ts';
 import type { ContactRef, MessagingChannel, OutboundContent } from '../platform/messaging/types.ts';
@@ -358,6 +361,16 @@ export interface SendPortOptions {
   gallaboxBaseUrl?: string;
   /** the workflow engine's check of a handed-off step, right before the call (see `SendDeps.stepStillValid`) */
   stepStillValid?: SendDeps['stepStillValid'];
+  /** M15-S5: the database, for the router's read of a channel claim (`SendDeps.channelHeldElsewhere`); absent = not asked */
+  db?: Database;
+  /**
+   * M15-IX group B (PADR-111): the platform's public https address (config `http.publicBaseUrl`), the start of the short-lived
+   * link a provider fetches a staff file through. Absent (or no `mediaLinkKey`): a file send fails `media_link_unavailable` before
+   * the call.
+   */
+  publicBaseUrl?: string;
+  /** M15-IX group B: the media links' server key (`mediaLinkKey` of the files encryption key); absent: no links are made */
+  mediaLinkKey?: Buffer;
 }
 
 /** The real ports of the send path. */
@@ -446,8 +459,25 @@ export function createSendDeps(o: SendPortOptions): SendDeps {
     alert: createSendAlert({ logger: o.logger, metrics: o.metrics }),
     ...(o.recipientKey !== undefined ? { recipientKey: o.recipientKey } : {}),
     ...(o.stepStillValid !== undefined ? { stepStillValid: o.stepStillValid } : {}),
+    ...(o.db !== undefined ? { channelHeldElsewhere: channelHeldElsewherePort(o.db) } : {}),
+    ...(o.publicBaseUrl !== undefined && o.mediaLinkKey !== undefined
+      ? { mediaLinks: mediaLinksPort(o.clock, o.publicBaseUrl.replace(/\/+$/, ''), o.mediaLinkKey) }
+      : {}),
   };
 }
+
+/** M15-IX group B (PADR-111): the one media link helper, in the send item's transaction. */
+const mediaLinksPort = (clock: Clock, baseUrl: string, key: Buffer): NonNullable<SendDeps['mediaLinks']> => ({
+  mint: (tx, a) => mintMediaLink(tx, clock, { fileKey: a.fileKey, mime: a.mime, baseUrl, key }),
+});
+
+/** M15-S5: another tenant holds the channel's active claim; the router's own transaction, through the one claim helper. */
+const channelHeldElsewherePort =
+  (db: Database) =>
+  async (tenantId: string, channelId: string): Promise<boolean> => {
+    const holder = await db.withRouter((tx) => activeChannelClaim(tx, channelId));
+    return holder !== undefined && holder.tenantId !== tenantId;
+  };
 
 /**
  * Registers the send work kind and its cleanup sweep and sets the runtime's send path (the API and the worker call this
@@ -464,6 +494,7 @@ export function registerSendPath(runtime: Runtime, o: Omit<SendPortOptions, 'reg
     stepStillValid: (tx, a) => runtime.workflow.stepStillValid(tx, a.idempotencyKey),
   });
   runtime.registry.register(sendKind(deps));
+  runtime.registry.register(sendMediaKind(deps));
   runtime.registry.register(sendSweepKind(deps));
   runtime.messaging.send = createSendPath(deps);
   return deps; // callers ignore it; the wiring test reads it

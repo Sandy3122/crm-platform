@@ -8,11 +8,20 @@
 import { useState } from 'react';
 import { fieldMessage } from '@/api/errors';
 import { FormField } from '@/components/patterns/form-pattern';
+import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Select, SelectItem } from '@/components/ui/select';
+import { toast } from '@/components/ui/toast';
 import { SheetForm } from '@/records/form-sheet';
 import { t } from '@/records/t';
-import { type ConnectionRequest, connectNumber, useWhatsAppWrite } from './whatsapp-data';
+import {
+  type ConnectionRequest,
+  connectNumber,
+  setConnectionRegion,
+  useWhatsAppWrite,
+} from './whatsapp-data';
 import { type Check, checkId, checkPhone, checkSecret } from './whatsapp-rules';
+import { type Region, regionHint, regionLabel, regionWords } from './whatsapp-words';
 
 const words = (check: Check): string | undefined =>
   check === 'required'
@@ -44,9 +53,12 @@ export function ConnectForm({
   const [apiKey, setApiKey] = useState('');
   const [apiSecret, setApiSecret] = useState('');
   const [phone, setPhone] = useState('');
+  const [region, setRegion] = useState<Region>('default');
   const [errors, setErrors] = useState<Record<string, string | undefined>>({});
   const write = useWhatsAppWrite(connectNumber, (field) =>
-    ['account_id', 'channel_id', 'api_key', 'api_secret', 'display_phone'].includes(field) ? field : null,
+    ['account_id', 'channel_id', 'api_key', 'api_secret', 'display_phone', 'region'].includes(field)
+      ? field
+      : null,
   );
   const submit = async () => {
     const found = {
@@ -64,6 +76,7 @@ export function ConnectForm({
       api_key: apiKey,
       api_secret: apiSecret,
       display_phone: phone.trim(),
+      region,
     };
     // the secret leaves the screen the moment it is sent, whatever the answer is
     setApiKey('');
@@ -155,6 +168,85 @@ export function ConnectForm({
       >
         <Input dir="ltr" autoComplete="off" />
       </FormField>
+      <RegionSelect value={region} onChange={setRegion} />
     </SheetForm>
+  );
+}
+
+/** M15-S8: the Gallabox region, Standard by default. A visible label and the hint under it (react-aria wires both). */
+function RegionSelect({
+  value,
+  onChange,
+  isDisabled = false,
+}: {
+  value: Region;
+  onChange: (region: Region) => void;
+  isDisabled?: boolean;
+}) {
+  return (
+    <Select
+      name="region"
+      label={regionLabel()}
+      description={regionHint()}
+      selectedKey={value}
+      isDisabled={isDisabled}
+      onSelectionChange={(key) => {
+        if (key !== null) onChange(String(key) === 'ae' ? 'ae' : 'default');
+      }}
+    >
+      <SelectItem id="default">{regionWords('default')}</SelectItem>
+      <SelectItem id="ae">{regionWords('ae')}</SelectItem>
+    </Select>
+  );
+}
+
+/**
+ * M15-S8: change the region of a connected number. Saved only on the button (never on a change of the list), and the
+ * page reads the connection again after the save. A refusal (no right, gone, busy) is said in words under it.
+ */
+export function RegionSetting({
+  connectionId,
+  region,
+  isDisabled,
+  onClose,
+}: {
+  connectionId: string;
+  region: Region;
+  isDisabled: boolean;
+  onClose: () => void;
+}) {
+  const [choice, setChoice] = useState<Region>(region);
+  const write = useWhatsAppWrite(setConnectionRegion(connectionId));
+  const save = async () => {
+    const done = await write.submit({ region: choice });
+    if (done) {
+      toast(t('whatsapp.region.saved', 'Gallabox region saved'));
+      onClose();
+    }
+  };
+  return (
+    <div data-state="region-setting" className="flex flex-col gap-2">
+      <div className="w-full sm:max-w-80">
+        <RegionSelect value={choice} onChange={setChoice} isDisabled={isDisabled || write.pending} />
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          size="sm"
+          isDisabled={isDisabled || choice === region}
+          isPending={write.pending}
+          onPress={() => void save()}
+        >
+          {t('whatsapp.region.save', 'Save region')}
+        </Button>
+        <Button variant="ghost" size="sm" isDisabled={write.pending} onPress={onClose}>
+          {t('whatsapp.region.cancel', 'Cancel')}
+        </Button>
+      </div>
+      {write.message ? (
+        <p role="alert" className="text-[length:var(--text-sm)] text-[var(--color-danger)]">
+          {write.message}
+        </p>
+      ) : null}
+    </div>
   );
 }

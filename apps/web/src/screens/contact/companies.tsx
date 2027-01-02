@@ -20,7 +20,8 @@ import { lower, t } from '@/records/t';
 import { useWrite } from '@/records/write';
 import { ContactTab, emptyTitle } from './shared';
 
-const LinkCompanyForm = lazy(() => import('./link-form'));
+// in the contact's overlay chunk (overlays.ts), loaded when the form is first opened
+const LinkCompanyForm = lazy(() => import('./overlays').then((m) => ({ default: m.LinkCompanyForm })));
 
 interface Row {
   id: string;

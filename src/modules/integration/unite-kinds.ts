@@ -1,10 +1,13 @@
 // Registration of the Unite work kinds at the composition root (the API enqueues them, the worker runs them).
-// The poll needs the Unite client of a connection: the HTTP client with the secret store and the configured host. When
+// The poll needs the Unite client of a connection: the HTTP client with the secret store and the host in force. When
 // either is missing the polls hold quietly (`UniteNotConfigured`): nothing is counted as a failure, nothing is called.
+// M15-S2: the host is looked up on every call through the live resolver (console -> server -> built in,
+// src/platform/settings/unite-hosts.ts), so a host changed in the operator console applies without a restart.
 import type { Clock } from '../../platform/clock/index.ts';
 import type { EventBus } from '../../platform/events/index.ts';
 import type { FingerprintKeys } from '../../platform/retention/index.ts';
 import type { SecretRef, SecretStore } from '../../platform/secrets/index.ts';
+import type { UniteHostResolver } from '../../platform/settings/index.ts';
 import { outsideKind } from '../../platform/tenancy/outside.ts';
 import {
   createUniteHttpApi,
@@ -28,7 +31,11 @@ export interface UniteKindOptions {
   bus: EventBus;
   /** absent: no connection can be polled (no credential can be read) */
   secrets?: SecretStore | undefined;
-  hosts?: { sandboxUrl?: string | undefined; productionUrl?: string | undefined } | undefined;
+  /**
+   * The hosts: the live resolver (the API and the worker), or fixed hosts (tests and tools that point at a local fake).
+   * Fixed hosts have no built-in default.
+   */
+  hosts?: UniteHosts | undefined;
   /** the erasure fingerprint keys: an erased person's phone on an unmatched appointment creates nothing (PADR-042) */
   keys?: FingerprintKeys | undefined;
   /** the workflow engine's `followBooking`; needed by the first polls after a restore (M12-02b) */
@@ -56,15 +63,27 @@ export interface UniteKindOptions {
     | undefined;
 }
 
-/** The Unite client of a connection, from the secret store and the configured hosts; `UniteNotConfigured` without them. */
+export type UniteHosts =
+  | { sandboxUrl?: string | undefined; productionUrl?: string | undefined }
+  | Pick<UniteHostResolver, 'hostFor'>;
+
+async function hostOf(hosts: UniteHosts | undefined, env: UniteConnectionRef['environment']) {
+  if (!hosts) return undefined;
+  if ('hostFor' in hosts) return hosts.hostFor(env);
+  return (env === 'sandbox' ? hosts.sandboxUrl : hosts.productionUrl) || undefined;
+}
+
+/** The Unite client of a connection, from the secret store and the host in force; `UniteNotConfigured` without them. */
 export function uniteClients(
   o: Pick<UniteKindOptions, 'clock' | 'secrets' | 'hosts' | 'pacerGapMs' | 'fetch'>,
-): (conn: UniteConnectionRef, tenantId?: string) => UniteApi {
-  // one client per connection and credential reference: it keeps its token between polls (a token lives 240 minutes)
+): (conn: UniteConnectionRef, tenantId?: string) => Promise<UniteApi> {
+  // one client per connection, credential reference and host: it keeps its token between polls (a token lives 240 minutes);
+  // a changed host makes a new client (and a new token from that host)
   const clients = new Map<string, UniteApi>();
-  return (conn, tenantId) => {
-    const baseUrl = conn.environment === 'sandbox' ? o.hosts?.sandboxUrl : o.hosts?.productionUrl;
-    if (!o.secrets || !baseUrl) throw new UniteNotConfigured();
+  return async (conn, tenantId) => {
+    if (!o.secrets) throw new UniteNotConfigured();
+    const baseUrl = await hostOf(o.hosts, conn.environment);
+    if (!baseUrl) throw new UniteNotConfigured();
     const key = `${tenantId ?? ''}:${conn.id}:${conn.credentialRef}:${baseUrl}`;
     let api = clients.get(key);
     if (!api) {

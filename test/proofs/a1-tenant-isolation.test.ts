@@ -417,7 +417,7 @@ describe('A1 structure: the catalog check catches every way a table can lose iso
     [
       'app rewrites a published workflow version',
       `grant update on platform.workflow_version to crm_app`,
-      /workflow_version: crm_app has UPDATE on an append-only table/,
+      /workflow_version: crm_app has UPDATE on a never-rewritten table/,
     ],
     [
       'app rewrites the workflow action log',

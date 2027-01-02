@@ -48,7 +48,6 @@ import {
   scheduleSilenceCheck,
   setConnectionPaused,
   setLocationConnection,
-  setTemplatePlatformCategory,
 } from '../messaging/index.ts';
 import {
   type ConnectionGap,
@@ -102,7 +101,7 @@ export interface TargetWhatsApp {
   locations: number;
   /** false: the export could not be read or holds no templates, so no purpose was set */
   purposesRead: boolean;
-  /** `name (language)` of templates without a purpose: nothing goes out with them until the clinic sets it */
+  /** `name (language)` of templates without a purpose: they took WhatsApp's category (M15-TPL) */
   withoutPurpose: string[];
 }
 export interface LeadMarks extends LeadsLeft {
@@ -394,7 +393,10 @@ async function oneWhatsApp(
   return out;
 }
 
-/** The provider's list, the clinic's purposes, then the list once more: a template takes Meta's state only once it has a purpose. */
+/**
+ * The provider's list with the clinic's purposes: a template keeps the purpose staff gave it in the old clinic; one without a
+ * purpose takes WhatsApp's category (M15-TPL). Answers the templates that took WhatsApp's category.
+ */
 async function readTemplates(
   d: ConnectTargetDeps,
   i: Actor,
@@ -416,15 +418,10 @@ async function readTemplates(
     .listTemplates();
   return d.db.withTenant(i.to, async (tx) => {
     await holdTarget(tx, i.from);
-    await applyTemplates(d.templates, tx, connectionId, list);
-    for (const t of await listSettingsTemplates(tx, connectionId)) {
-      const purpose = purposes?.get(purposeKey(c.id, t.name, t.language));
-      if (t.awaitingPlatformCategory && purpose)
-        await setTemplatePlatformCategory(tx, d.registry, d.clock, t.id, purpose, uuidv7());
-    }
-    await applyTemplates(d.templates, tx, connectionId, list);
+    const purposeOf = (name: string, language: string) => purposes?.get(purposeKey(c.id, name, language));
+    await applyTemplates(d.templates, tx, connectionId, list, purposeOf);
     return (await listSettingsTemplates(tx, connectionId))
-      .filter((t) => t.awaitingPlatformCategory)
+      .filter((t) => purposeOf(t.name, t.language) === undefined)
       .map((t) => `${t.name} (${t.language})`);
   });
 }
@@ -437,7 +434,7 @@ const TEMPLATES = 'whatsapp_templates';
 /**
  * The purpose staff gave each template, from the export the target was loaded from. The file must be the one the export row
  * describes (size, SHA-256, rows). Null when it cannot be read or was made before the export held templates: then no purpose
- * is set, every template stays blocked, and the command says so.
+ * is set, every template takes WhatsApp's category (M15-TPL), and the command says so.
  */
 async function exportedPurposes(
   db: Database,

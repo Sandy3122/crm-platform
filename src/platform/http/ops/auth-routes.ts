@@ -60,8 +60,8 @@ const signInDeps = (deps: OpsDeps): OpsSignInDeps => ({
   clock: deps.clock,
   mailer: deps.mailer,
   keys: deps.keys,
-  onMailFailure: (what) =>
-    deps.log.error('ops.mail_failed', { error_code: 'mail_failed', reason_code: what }),
+  onMailFailure: (what, mailCode) =>
+    deps.log.error('ops.mail_failed', { error_code: 'mail_failed', reason_code: what, cause_code: mailCode }),
 });
 
 /** The pre-auth step of this request: its cookie and CSRF token, or 401 session_required / 403 csrf_failed. */

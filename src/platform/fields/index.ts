@@ -26,6 +26,11 @@ export interface FieldOption {
   id: string;
   label: string;
   retired: boolean;
+  /**
+   * M15-DEL2 (PADR-107 point 7): deleted. Hidden from every picker and from the settings list (it is retired too), kept here
+   * so history and reports still show its label (as a retired option's, `05f` §19). No record holds it any more.
+   */
+  deleted?: boolean;
 }
 
 export interface FieldValidation {

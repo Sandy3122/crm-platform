@@ -136,6 +136,7 @@ export {
 } from './search-rebuild.ts';
 export {
   registerContactSearchRoutes,
+  runSearch,
   type SearchEntity,
   type SearchHit,
   type SearchRouteDeps,
@@ -154,6 +155,7 @@ export {
   getTagDefinition,
   listTagDefinitions,
   MAX_TAG_LABEL,
+  mergeTagInto,
   moveContactTags,
   removeContactTag,
   TAG_CODE,
@@ -161,6 +163,7 @@ export {
   type TagCtx,
   type TagDefinitionRecord,
   type TagEmit,
+  tagContactCounts,
   tagsOfContact,
   updateTagDefinition,
 } from './tags.ts';

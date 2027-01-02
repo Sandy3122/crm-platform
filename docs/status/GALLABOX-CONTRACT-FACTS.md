@@ -8,6 +8,7 @@ for Gallabox, never an assumption. Synthetic or example values only.
 ## 1. Connection and authentication
 - Production host: `https://server.gallabox.com`; paths start with `/devapi`.
 - Every request carries two headers: `apiKey` and `apiSecret` (the account's key pair, from the Gallabox Settings page).
+- UAE accounts need the `x-region: AE` header (Gallabox support, 2026-12-31). Without it Gallabox answers 401 for a UAE account. Other regions send no region header. Confirmed by the owner with a curl send to `POST /devapi/messages/whatsapp`. Stored with the key pair (M15-S8).
 - Identifiers used in paths and bodies: `accountId` (the Gallabox account) and `channelId` (one WhatsApp channel, that is one number).
 - Request bodies are JSON in the examples (the introduction also says "form-encoded"); responses are JSON only. Reads are GET, writes are POST (some PATCH, PUT, DELETE exist).
 - One GET variant of send puts `apikey` and `apisecret` in the query string. **We never use it** (secrets in URLs).
@@ -127,6 +128,7 @@ Nothing was called live; the fake speaks the collection's literal wire names. Ea
 7. **No pagination is documented** for the template list or the webhook list (only contacts have `page` and `limit`). The client reads each as one list and treats an answer that is not a list as unavailable, never as empty. If a real account answers a partial page, the reconcile and the health check would miss entries: confirm on the first live call.
 8. **Accounts and channels.** Keys used on another account's path are assumed to be refused (401, 403 or 404). Each template is assumed to carry the channel it was made on (`channelId`); if templates are shared across a business account, a second number would read as not ok, which fails safe.
 9. **A send with no display name** uses the neutral name `WhatsApp contact`. Whether a send updates the name of an existing Gallabox contact is not stated; if it does, a real name could be overwritten, and the send path (M4-07) must always pass the Contact's real name.
+10. **Does a template name its channel?** (M15-S5, 2026-12-30.) The client reads a template's channel from its top-level `channelId`, else from the nested channel record (`channel.id` or `channel._id`; the account from `channel.accountId` or `account.id`). Those nested field names come from our fake and the docs example, not from a documented schema. A channel is claimed for a business ONLY when a template that names it is read with that business's own keys; a template that names no channel is listed but proves nothing, and the connection waits ("Add one approved template in Gallabox to finish connecting"). Confirm on the first live call which fields a real template carries; if none names the channel, every connection would wait and the proof must be found elsewhere.
 
 ## 14. Read again 2026-12-24 (for M12-28)
 
@@ -137,3 +139,14 @@ Sources: the same collection (https://api-docs.gallabox.com/, version tag `lates
 3. **New: a signature.** The help page says that a webhook with a `Secret` gets the header `x-gallabox-signature`, the base64 HMAC-SHA256 of the payload. Section 5 says no signature is documented; the collection still shows none, and not
    whether `Create Webhook` accepts a secret. PADR-081 item 5 was decided without this. Not used today.
 4. **New: retries.** The same page says up to 5 attempts with increasing delays, and that events may be lost when the address stays away.
+
+## 15. Read again 2027-01-02 (M15-TPL-SEND: a template with a variable failed on the live system)
+
+Source: https://documenter.getpostman.com/view/17087523/Tzz7QJTJ (read through its JSON, version tag `latest`). Nothing was called live.
+1. **Template variables are named.** The `Message with Variables` example sends `whatsapp.template.bodyValues` keyed by the variable NAME (for example `CustomerName`, `InvoiceNumber`, or `name`, `order_id`), not by position. A template made in the
+   Gallabox app with `{{variable_1}}` needs `bodyValues: {"variable_1": "..."}`. An empty `bodyValues` is accepted by Gallabox and then failed by WhatsApp (most likely code 132000, "the number of parameters does not match").
+2. **The template list carries the shape.** Each item of `GET /devapi/accounts/{accountId}/whatsappTemplates` holds `components` (`BODY` with `text`, `HEADER` with `format` `TEXT`, `IMAGE`, `VIDEO` or `DOCUMENT`, `BUTTONS`, `FOOTER`,
+   `CAROUSEL`), a `variables` list and `isSystemTemplate` (a Gallabox sample). The sync now stores the body, the variable names, the header kind and the sample flag in the registry's `params` (no migration).
+3. **Header and button values.** `headerValues` is `{mediaUrl, mediaName}` for a file header. `buttonValues` is documented as an ARRAY of `{index, sub_type: 'quick_reply', parameters: {type: 'payload', payload}}`; our adapter sends an
+   object keyed `"1"`, `"2"` (used by workflow reply buttons). Not changed in this task; to confirm on the first live button send.
+4. **The failed-status webhook** (`Message.WA.Status.Failed`) carries `errors: [{code, title, message, error_data: {details}}]`. We keep only the integer codes (`message_attempt.failure_codes`); the title and message are not stored.

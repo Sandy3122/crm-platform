@@ -14,6 +14,8 @@ import type { WebsiteState } from './rules';
 import { stateName } from './words';
 
 export const QUIET = 'text-[length:var(--text-sm)] text-[var(--color-muted)]';
+/** The heading of a panel on the Ads and Website tracking pages. */
+export const HEADING = 'text-[length:var(--text-base)] font-semibold text-[var(--color-ink)]';
 export const PANEL =
   'rounded-[var(--radius-panel)] border border-[var(--color-line)] bg-[var(--color-surface)] p-4';
 
@@ -142,7 +144,7 @@ export function Region({ label, children }: { label: string; children: ReactNode
       // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region must be keyboard-focusable (WCAG 2.1.1)
       tabIndex={0}
       aria-label={label}
-      className="overflow-x-auto rounded-[var(--radius-control)] outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--color-focus)]"
+      className="relative overflow-x-auto rounded-[var(--radius-control)] outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--color-focus)]"
     >
       {children}
     </section>

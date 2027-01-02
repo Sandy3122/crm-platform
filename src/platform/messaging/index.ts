@@ -1,7 +1,15 @@
 // The messaging channel component (PADR-081; M4-01). The interface, the typed errors and the simulator.
 // The Gallabox client (M4-04) and the one outbound send path (M4-07) are added behind and on top of this.
 
+export {
+  CHAT_LEADS_KEY,
+  CHAT_LEADS_TEMPLATE,
+  chatLeadsOn,
+  chatLeadsParameters,
+  setChatLeads,
+} from './chat-leads.ts';
 export type {
+  ChannelClaimOutcome,
   ConnectDeps,
   ConnectionErrorCode,
   ConnectionView,
@@ -10,6 +18,7 @@ export type {
 } from './connection.ts';
 export {
   ConnectionError,
+  claimProvenChannel,
   connectGallabox,
   connectGallaboxStored,
   connectionAlert,
@@ -51,12 +60,20 @@ export {
 export type { MessagingErrorCode, SentCertainty } from './errors.ts';
 export { isMessagingError, MessagingError } from './errors.ts';
 export type { GallaboxCredentials, GallaboxOptions } from './gallabox.ts';
-export { createGallaboxChannel, GALLABOX_BASE_URL, gallaboxChannelFromSecret } from './gallabox.ts';
+export {
+  createGallaboxChannel,
+  GALLABOX_BASE_URL,
+  gallaboxChannelFromSecret,
+  gallaboxStoredRegion,
+  setGallaboxStoredRegion,
+} from './gallabox.ts';
 export { parseGallaboxInbound } from './gallabox-inbound.ts';
 export type {
   ConnectionFacts,
   InboundEvent,
   InboundVerdict,
+  MessageContent,
+  MessageContentKind,
   ParkedEvent,
   ParkReason,
   SilenceAction,
@@ -72,6 +89,19 @@ export {
   webhookTokenMatches,
 } from './inbound.ts';
 export { parkedIdentifier, WEBHOOK_BODY_CAP_BYTES } from './limits.ts';
+// M15-IX group B (PADR-111): the short-lived link a provider fetches a staff file through
+export {
+  deleteMediaLinksOf,
+  MEDIA_LINK_PATH,
+  MEDIA_TOKEN_SHAPE,
+  mediaLinkKey,
+  mediaLinkLimits,
+  mediaTokenDigest,
+  mintMediaLink,
+  newMediaToken,
+  redeemMediaLink,
+  tenantOfMediaToken,
+} from './media-link.ts';
 export type {
   ChecklistEntry,
   ConnectionRequestDeps,
@@ -92,6 +122,7 @@ export {
   CONNECTION_REQUEST_SWEEP_KIND,
   connectionRequestKind,
   connectionRequestSweepKind,
+  connectionSecretRefs,
   createConnectionRequest,
   endMoveRequestDone,
   endRequestWithoutSecret,
@@ -162,12 +193,15 @@ export {
 export type {
   ChannelCapabilities,
   ChannelHealth,
+  ChannelHealthProblem,
   ConsentMirror,
   ContactRef,
+  GallaboxRegion,
   MessageStatus,
   MessageStatusRead,
   MessagingChannel,
   OutboundContent,
+  OutboundMediaKind,
   ProviderKind,
   ProviderTemplate,
   QualityRating,
@@ -181,4 +215,11 @@ export type {
   WebhookInfo,
   WebhookRegistration,
 } from './types.ts';
-export { MESSAGE_STATUSES, mergeStatus, WEBHOOK_EVENTS } from './types.ts';
+export {
+  GALLABOX_REGIONS,
+  isGallaboxRegion,
+  MESSAGE_STATUSES,
+  mergeStatus,
+  OUTBOUND_MEDIA_KINDS,
+  WEBHOOK_EVENTS,
+} from './types.ts';

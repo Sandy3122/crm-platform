@@ -98,6 +98,8 @@ export interface StartOptions {
   secondFactor?: { notices?: SecondFactorNotices };
   /** M11-11: the one files helper; the export routes (POST /v1/exports and the download) exist only when it is given */
   files?: Files;
+  /** M15-IX group B: the media links' server key; with `files`, GET /v1/media-links/{token} is served */
+  mediaLinkKey?: Buffer;
   /** M12-16: where the service clients' usage counts go (default: not counted) */
   clientUsage?: UsageFlushPort;
   /** M12-12b: the webhook endpoint routes (they also need `registry`) */
@@ -169,6 +171,7 @@ export async function startApi(
     ...(opts.publisherRemoved ? { publisherRemoved: opts.publisherRemoved } : {}),
     ...(opts.secondFactor ? { secondFactor: opts.secondFactor } : {}),
     ...(opts.files ? { files: opts.files } : {}),
+    ...(opts.mediaLinkKey ? { mediaLinkKey: opts.mediaLinkKey } : {}),
     ...(opts.clientUsage ? { clientUsage: opts.clientUsage } : {}),
     ...(opts.webhookEndpoints ? { webhookEndpoints: opts.webhookEndpoints } : {}),
     ...(opts.deprecations ? { deprecations: opts.deprecations } : {}),

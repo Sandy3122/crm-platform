@@ -18,7 +18,13 @@ import {
   contactSearchRebuildKind,
   enqueueContactSearchRebuild,
 } from '../modules/contact/index.ts';
-import { conversationExportSources, conversationRestoreSinks } from '../modules/conversation/index.ts';
+import {
+  conversationExportSources,
+  conversationRestoreSinks,
+  PREVIEW_KEY,
+  PREVIEW_TEMPLATE,
+  previewParameters,
+} from '../modules/conversation/index.ts';
 import { dealExportSources, dealRestoreSinks } from '../modules/deal/index.ts';
 import {
   enqueueInquirySearchRebuild,
@@ -48,6 +54,11 @@ import {
 import { FIELD_INDEX_BACKFILL_KIND, requestFieldIndexRebuild } from '../platform/fields/index.ts';
 import type { Files } from '../platform/files/index.ts';
 import { formExportSources, formRestoreSinks } from '../platform/inbound/export-sources.ts';
+import {
+  CHAT_LEADS_KEY,
+  CHAT_LEADS_TEMPLATE,
+  chatLeadsParameters,
+} from '../platform/messaging/chat-leads.ts';
 import {
   CONTACT_TIME_DEFAULT_KEY,
   CONTACT_TIME_DEFAULT_TEMPLATE,
@@ -190,6 +201,10 @@ export function registerTenantRestore(keys?: FingerprintKeys): void {
       catalogue: contactTimeParameters,
       template: CONTACT_TIME_DEFAULT_TEMPLATE,
     },
+    // M15-S7: whether a new WhatsApp chat makes a lead
+    { key: CHAT_LEADS_KEY, catalogue: chatLeadsParameters, template: CHAT_LEADS_TEMPLATE },
+    // M15-IX: whether the inbox list shows the last message
+    { key: PREVIEW_KEY, catalogue: previewParameters, template: PREVIEW_TEMPLATE },
   ]);
   useOutboxDiscard(deleteOutboxRows); // M12-02a: a move ends the source's unsent messages
 }

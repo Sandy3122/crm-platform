@@ -1,6 +1,7 @@
 // The checks of the New business and New test business forms before they are sent (M17-07). The server checks the same
 // again (it is the judge); these only save a round trip and point at the field. Kept free of words and React.
 import type { FieldProblem } from '@ops/api/client';
+import { isValidTimeZone } from '@/lib/time-zones';
 
 export const TICKET = /^[A-Z]{2,10}-[0-9]{1,10}$/;
 export const PARTNER = /^[a-z0-9][a-z0-9-]{1,30}[a-z0-9]$/;
@@ -28,7 +29,7 @@ export interface NewTestBusinessDraft {
   ticket: string;
 }
 
-const supported = (kind: 'timeZone' | 'currency'): Set<string> => {
+const supported = (kind: 'currency'): Set<string> => {
   try {
     return new Set(Intl.supportedValuesOf(kind));
   } catch {
@@ -36,8 +37,7 @@ const supported = (kind: 'timeZone' | 'currency'): Set<string> => {
   }
 };
 
-/** The time zones and currencies this browser knows (the form's suggestions). */
-export const timeZones = (): string[] => [...supported('timeZone')];
+/** The currencies this browser knows (the form's suggestions). Time zones have their own picker (lib/time-zones.ts). */
 export const currencies = (): string[] => [...supported('currency')];
 
 function why(d: { reason: string; ticket: string }, out: FieldProblem[]): void {
@@ -56,9 +56,9 @@ export function checkNewBusiness(d: NewBusinessDraft, countries: readonly string
   const out: FieldProblem[] = [];
   if (!d.name.trim()) out.push({ field: 'name', code: 'required' });
   if (!countries.includes(d.countryCode)) out.push({ field: 'countryCode', code: 'required' });
-  const zones = supported('timeZone');
+  // valid = the browser can format with it, as the server checks; not "is in the browser's list" (Chrome lists Asia/Calcutta, not Asia/Kolkata)
   if (!d.timeZone) out.push({ field: 'timeZone', code: 'required' });
-  else if (zones.size > 0 && !zones.has(d.timeZone)) out.push({ field: 'timeZone', code: 'invalid' });
+  else if (!isValidTimeZone(d.timeZone)) out.push({ field: 'timeZone', code: 'invalid' });
   const money = supported('currency');
   const cur = d.currency.trim().toUpperCase();
   if (!cur) out.push({ field: 'currency', code: 'required' });

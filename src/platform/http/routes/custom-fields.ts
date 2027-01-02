@@ -141,7 +141,8 @@ const toApi = (d: FieldDefinition): DefinitionOut => ({
   label: d.label,
   field_type: d.type,
   required: d.required,
-  options: d.options.map((o) => ({ id: o.id, label: o.label, retired: o.retired })),
+  // a deleted option (PADR-107) is no longer the business's to see or choose; history keeps its label internally
+  options: d.options.filter((o) => !o.deleted).map((o) => ({ id: o.id, label: o.label, retired: o.retired })),
   filterable: d.filterable,
   classification: d.classification,
   status: d.status,

@@ -32,8 +32,8 @@ export function errorCodeWords(code: ErrorCode | null, kind: RequestKind = 'conn
     case 'keys_refused':
       return kind === 'connect'
         ? t(
-            'whatsapp.error.keysRefused',
-            'Gallabox refused these keys. Enter the API key and secret again, and check that they belong to this account and channel.',
+            'whatsapp.error.keysRefusedConnect',
+            'Gallabox says the API key or the API secret is not valid. Copy both again from Gallabox and try again.',
           )
         : t(
             'whatsapp.error.keysRefusedLater',
@@ -45,17 +45,27 @@ export function errorCodeWords(code: ErrorCode | null, kind: RequestKind = 'conn
         'This channel is not available. It may not exist in this account or may already be linked to another system.',
       );
     case 'provider_failed':
-      return t(
-        'whatsapp.error.providerFailed',
-        'Gallabox did not answer properly. Nothing was changed. Try again in a few minutes.',
-      );
+      return kind === 'connect'
+        ? t(
+            'whatsapp.error.providerFailedConnect',
+            'Gallabox could not be reached, or it did not finish the connection. Nothing was saved. Try again in a few minutes.',
+          )
+        : t(
+            'whatsapp.error.providerFailed',
+            'Gallabox did not answer properly. Nothing was changed. Try again in a few minutes.',
+          );
     case 'invalid_input':
       return t(
         'whatsapp.error.invalidInput',
         'Some of the details were not accepted. Check them and try again.',
       );
     case 'not_found':
-      return t('whatsapp.error.notFound', 'This connection could not be found. It may have been removed.');
+      return kind === 'connect'
+        ? t(
+            'whatsapp.error.connectNotFound',
+            'The number could not be connected. Check the account ID and the channel ID in Gallabox, and that you can still manage integrations, then try again.',
+          )
+        : t('whatsapp.error.notFound', 'This connection could not be found. It may have been removed.');
     case null:
       return t('whatsapp.error.unknown', 'The request failed. Try again.');
   }
@@ -112,8 +122,8 @@ export function blockedWords(reason: BlockedReason | null): string | null {
       return null;
     case 'awaiting_platform_category':
       return t(
-        'whatsapp.blocked.awaiting',
-        'Waiting for you to set its category. Nothing is sent with it until you do.',
+        'whatsapp.blocked.awaitingSync',
+        'Its category is taken from WhatsApp at the next check. You can set it yourself now if you prefer.',
       );
     case 'not_approved':
       return t(
@@ -131,7 +141,7 @@ export function blockedWords(reason: BlockedReason | null): string | null {
 export function whyWords(why: CategoryWhy): string {
   switch (why) {
     case 'waiting':
-      return t('whatsapp.why.waiting', 'Not set yet');
+      return t('whatsapp.why.waitingSync', 'Taken from WhatsApp at the next check');
     case 'platform_set':
       return t('whatsapp.why.platformSet', 'Set in the CRM');
     case 'follows_provider':
@@ -202,3 +212,17 @@ export function checklistWords(item: string): string {
       return t('whatsapp.check.other', 'Another Gallabox setting is turned off');
   }
 }
+
+/** M15-S8: which Gallabox servers an account is on. */
+export type Region = 'default' | 'ae';
+
+export function regionWords(region: Region | undefined): string {
+  return region === 'ae'
+    ? t('whatsapp.region.ae', 'UAE (United Arab Emirates)')
+    : t('whatsapp.region.default', 'Standard');
+}
+
+export const regionLabel = (): string => t('whatsapp.region.label', 'Gallabox region');
+
+export const regionHint = (): string =>
+  t('whatsapp.region.help', 'Choose UAE only if Gallabox told you your account is on its UAE servers.');

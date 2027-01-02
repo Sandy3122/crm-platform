@@ -18,6 +18,7 @@ import { createHash } from 'node:crypto';
 import type { Clock } from '../clock/index.ts';
 import { sql, type TenantTx } from '../db/index.ts';
 import { normalizePhone } from '../locale/index.ts';
+import { type GallaboxMediaRef, gallaboxMediaOf } from '../messaging/gallabox-inbound.ts';
 import type { InboundEvent } from '../messaging/inbound.ts';
 import type { ContactRef } from '../messaging/types.ts';
 
@@ -117,4 +118,23 @@ export async function blankMessagesOfSenders(
     clock,
     rows.rows.map((r) => r.id),
   );
+}
+
+/**
+ * M15-S111: the media link of a stored Gallabox message, found by the provider's message id (the entry's vendor event id), read
+ * at the moment the media work fetches it (the link stays in the raw entry and is never copied). Undefined for an unknown id,
+ * a blanked entry (erasure, 30-day clearing) or a message without media.
+ */
+export async function rawMediaOf(
+  tx: TenantTx,
+  providerMessageId: string,
+): Promise<GallaboxMediaRef | undefined> {
+  const r = await tx.db
+    .selectFrom('inbound.inbox')
+    .select(['payload'])
+    .where('system', '=', 'gallabox')
+    .where('vendor_event_id', '=', providerMessageId)
+    .executeTakeFirst();
+  if (!r || isErasedPayload(r.payload)) return undefined;
+  return gallaboxMediaOf(r.payload);
 }

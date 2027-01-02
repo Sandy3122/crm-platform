@@ -127,3 +127,32 @@ date in the ticket: no copy may live longer, or erased people stay in it (PADR-0
 
 **The locked vault and its key** (`envs/backup`) can be weakened only by the role in `break_glass_role_arn`. Make that role first and do every apply that changes the vault, its lock, its policy or its key as that role, the first apply included.
 Everybody in `alarm_emails` gets a mail about each such call, also about a refused one.
+
+## The starter (`envs/starter`, PADR-104)
+
+The internal stage before the full design: one account, one region, one server. The same images, task definitions, roles and secrets as above; what is left out waits for its trigger
+(PADR-104). Prefix `crm-st`. Its own `bootstrap` (`crm-st.tfvars`) makes the state bucket and the budget.
+
+| Part | Here | Full design |
+|---|---|---|
+| Programs | ECS on one EC2 server (`m6g.medium`, ARM; `t4g.small` when AWS has room), bridge network, one role per task | Fargate behind a load balancer |
+| HTTPS | the `edge` container: Caddy with Let's Encrypt (`tools/images/edge.Dockerfile`), certificates on the server's disk | ACM certificate on the load balancer, WAF |
+| Database | RDS PostgreSQL 18, `db.t4g.micro`, one zone (`single_zone_accepted`), 35 days of backups, deletion protection | Multi-AZ, backup vault in Hyderabad |
+| Keys | one customer key for everything | one key per purpose, recovery copies |
+| Network | public subnets for the server (ports 80 and 443 only), database subnets with no route out; no NAT | private subnets, NAT, endpoints |
+| Watching | alarms by e-mail; a heartbeat metric from the server every minute | the observability module |
+
+**Apply.** As above, steps 1 to 5, without the certificate steps. The server needs no DNS for its first apply; Caddy fetches the certificates when the names point at its address.
+`server_zone` moves the server when AWS has no capacity for its type in a zone (replaces the server; nothing is lost but the certificates, which are fetched again).
+
+**A deploy.** New digests in `image_digests`, apply. One copy of each program: the API is away for 10 to 30 seconds while the new one starts.
+
+**The database from a desktop client (DBeaver or psql).** The database has no public address. A tunnel through the server, with Session Manager (no SSH key, no open port), needs the
+`session-manager-plugin` on the desktop:
+
+```
+terraform output -raw database_tunnel | sh      # keeps running; localhost:15432 is the database
+```
+
+Then connect to `localhost:15432`, database `crm`, SSL mode `require`, with a login of its own (never the master user: its login rings an alarm). Every table has row security: a login
+sees a business's rows only inside that business's context.

@@ -65,6 +65,23 @@ describe('headers', () => {
     expect(await req.json()).toEqual({ entity_type: 'contact', name: 'Test', limit: 50 });
   });
 
+  it('an AI key is sent without an Idempotency-Key (the idempotency store would keep its fingerprint) and is never retried', async () => {
+    const { client, seen, slept } = fake([
+      { status: 429, headers: { 'retry-after': '1' }, body: problem('rate_limited', 429) },
+    ]);
+    sessionStore.set(session);
+    const r = await client.PUT('/v1/ai/keys/{provider}', {
+      params: { path: { provider: 'openai' } },
+      body: { key: 'sk-test-not-a-real-key', accept_disclosure: true },
+    });
+    expect(r.response.status).toBe(429);
+    expect(seen).toHaveLength(1);
+    expect(slept).toEqual([]);
+    expect(seen[0]?.headers.has(IDEMPOTENCY_HEADER)).toBe(false);
+    expect(seen[0]?.headers.get(CSRF_HEADER)).toBe('tok');
+    expect(seen[0]?.url).toBe(`${ORIGIN}/v1/ai/keys/openai`);
+  });
+
   it('the held-records search is audited by the server: no Idempotency-Key, and a 429 is answered at once, never retried', async () => {
     const busy = { status: 429, body: problem('rate_limited', 429), headers: { 'retry-after': '1' } };
     const { client, seen } = fake([busy, { status: 200, body: { data: [], next_cursor: null } }]);

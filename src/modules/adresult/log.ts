@@ -6,7 +6,7 @@
 //   stays, so a count never depends on who looks.
 // - The value sent only with `revenue.view` in the lead's Location.
 // - No filter by lead or person: a list by lead would tell who has results.
-import type { TenantTx } from '../../platform/db/index.ts';
+import { sql, type TenantTx } from '../../platform/db/index.ts';
 import { ProblemError } from '../../platform/http/problems.ts';
 import { isUuid } from '../../platform/ids.ts';
 import type { Grants } from '../../platform/policy/index.ts';
@@ -35,6 +35,8 @@ export interface AdResultLogRow {
   channel: AdChannel;
   event: AdRuleEvent;
   stageId: string | null;
+  /** M15-DEL3 (PADR-107): the stage's name once it was deleted (stageId is then null), else null */
+  stageLabel: string | null;
   target: string;
   state: AdResultState;
   reason: AdResultReason | null;
@@ -85,6 +87,8 @@ type Row = {
   channel: AdChannel;
   event: AdRuleEvent;
   stage_id: string | null;
+  /** schema 110 only (read so an older database answers null) */
+  stage_label: string | null;
   target: string;
   state: AdResultState;
   reason: AdResultReason | null;
@@ -209,7 +213,13 @@ async function readRows(
   },
   limit: number,
 ): Promise<Row[]> {
-  let query = tx.db.selectFrom('adresult.ad_result').select(SELECTED).orderBy('id', 'desc').limit(limit);
+  let query = tx.db
+    .selectFrom('adresult.ad_result')
+    .select(SELECTED)
+    // the deleted stage's name (M15-DEL3); read through the row so a database before schema 110 answers null
+    .select(sql<string | null>`to_jsonb(ad_result) ->> 'stage_label'`.as('stage_label'))
+    .orderBy('id', 'desc')
+    .limit(limit);
   if (f.id !== undefined) query = query.where('id', '=', f.id);
   if (f.platform !== undefined) query = query.where('platform', '=', f.platform as AdPlatform);
   if (f.state !== undefined) query = query.where('state', '=', f.state as AdResultState);
@@ -245,6 +255,7 @@ async function present(
       channel: r.channel,
       event: r.event,
       stageId: r.stage_id,
+      stageLabel: r.stage_id === null ? r.stage_label : null,
       target: r.target,
       state: r.state,
       reason: r.reason,

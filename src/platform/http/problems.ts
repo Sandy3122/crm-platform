@@ -88,9 +88,30 @@ export const PROBLEMS = {
   tenant_maintenance: { status: 503, title: 'Service in maintenance' },
   /** M17-14: "Pay now" or automatic renewal refused; errors[0].code says why (provider_off, already_paid, renewal_on, ...) */
   payment_refused: { status: 409, title: 'The payment could not be started' },
+  /** M15-DEL1 (PADR-107): a delete of a setting still used; `usage` lists the counts per kind */
+  in_use: { status: 409, title: 'The item is still in use' },
+  /** M15-DEL1: the replacement of a "move and delete" is the item itself, retired, or of another kind */
+  target_invalid: { status: 422, title: 'The replacement cannot take the place of this item' },
+  /** M15-DEL1: a business keeps at least one Location */
+  last_location: { status: 409, title: 'The last Location cannot be deleted' },
+  /** M15-DEL1: a built-in item (a system role, a notification type's automation) is never deleted */
+  built_in: { status: 409, title: 'A built-in item cannot be deleted' },
+  /** M15-DEL1: more records to move than one request moves; `usage` lists the counts */
+  too_many_to_move: { status: 409, title: 'Too many records to move at once' },
 } as const;
 
 export type ProblemCode = keyof typeof PROBLEMS;
+
+/** One kind of use of an item that is being deleted (M15-DEL1, PADR-107): counts only, never a name or a value. */
+export interface UsageCount {
+  /** what uses it, a snake_case code (`contacts`, `future_bookings`, `published_automations`, ...) */
+  kind: string;
+  count: number;
+  /** `move`: "move and delete" moves them; `remove`: they go with the item; `block`: change them first */
+  action: 'move' | 'remove' | 'block';
+}
+
+type ProblemExtra = Pick<ProblemBody, 'detail' | 'errors' | 'merged_into' | 'error' | 'usage'>;
 
 export interface ProblemBody {
   type: 'about:blank';
@@ -103,14 +124,13 @@ export interface ProblemBody {
   merged_into?: string;
   /** the token endpoint only: the RFC 6749 section 5.2 error code, so a standard OAuth client can read the refusal */
   error?: string;
+  /** in_use and too_many_to_move only (M15-DEL1): what still uses the item, per kind */
+  usage?: UsageCount[];
 }
 
 export const PROBLEM_CONTENT_TYPE = 'application/problem+json';
 
-export function problemBody(
-  code: ProblemCode,
-  extra?: Pick<ProblemBody, 'detail' | 'errors' | 'merged_into' | 'error'>,
-): ProblemBody {
+export function problemBody(code: ProblemCode, extra?: ProblemExtra): ProblemBody {
   const { status, title } = PROBLEMS[code];
   return { type: 'about:blank', title, status, code, ...extra };
 }
@@ -118,14 +138,10 @@ export function problemBody(
 /** Thrown inside a handler or the pipeline; the one error handler turns it into a response. */
 export class ProblemError extends Error {
   readonly code: ProblemCode;
-  readonly extra: Pick<ProblemBody, 'detail' | 'errors' | 'merged_into' | 'error'> | undefined;
+  readonly extra: ProblemExtra | undefined;
   /** seconds for the Retry-After header (429, 409 request_in_progress and 503 tenant_maintenance) */
   readonly retryAfterSeconds: number | undefined;
-  constructor(
-    code: ProblemCode,
-    extra?: Pick<ProblemBody, 'detail' | 'errors' | 'merged_into' | 'error'>,
-    retryAfterSeconds?: number,
-  ) {
+  constructor(code: ProblemCode, extra?: ProblemExtra, retryAfterSeconds?: number) {
     super(code);
     this.code = code;
     this.extra = extra;

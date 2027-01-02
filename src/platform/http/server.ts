@@ -60,6 +60,7 @@ import { type DeliveryStatusPort, registerGallaboxWebhookRoute } from './routes/
 import { registerInviteRoutes } from './routes/invites.ts';
 import { registerIpAllowlistRoutes } from './routes/ip-allowlist.ts';
 import { registerLocationRoutes } from './routes/locations.ts';
+import { registerMediaLinkRoute } from './routes/media-links.ts';
 import { registerMemberRoutes } from './routes/members.ts';
 import { registerNoticeRoutes } from './routes/notices.ts';
 import { registerOperatorAccessRoutes } from './routes/operator-access.ts';
@@ -67,6 +68,7 @@ import { registerOperatorAccessLocationRoutes } from './routes/operator-access-l
 import { registerOperatorViewRoutes } from './routes/operator-view.ts';
 import { registerPaymentHookRoutes } from './routes/payment-hooks.ts';
 import { type ReferrerNameLookup, registerReportRoutes } from './routes/reports.ts';
+import { registerRoleAdminRoutes } from './routes/roles.ts';
 import { registerSecondFactorRoutes, type SecondFactorNotices } from './routes/second-factor.ts';
 import { registerServiceClientRoutes, type ServiceTokenEndpoint } from './routes/service-clients.ts';
 import { registerSignInPolicyRoutes } from './routes/sign-in-policy.ts';
@@ -201,6 +203,11 @@ export function buildServer(deps: {
    * before the S3 adapter): the export routes still exist, and starting or downloading an export answers 503.
    */
   files?: Files;
+  /**
+   * M15-IX group B (PADR-111): the media links' server key (`mediaLinkKey` of the files encryption key). With `files`, the public
+   * media link route is served; without it, not.
+   */
+  mediaLinkKey?: Buffer;
   /** M12-16: where the usage counts of service clients are written; absent: nothing is counted */
   clientUsage?: UsageFlushPort;
   /**
@@ -399,6 +406,14 @@ export function buildServer(deps: {
     ...(deps.invites ? { invites: deps.invites } : {}),
     ...(deps.publisherRemoved ? { publisherRemoved: deps.publisherRemoved } : {}),
   });
+  // Custom roles: create, edit, delete and move-and-delete (M15-DEL3, PADR-107)
+  if (deps.registry)
+    registerRoleAdminRoutes(app, {
+      pipeline,
+      clock,
+      registry: deps.registry,
+      ...(deps.permissions ? { permissions: deps.permissions } : {}),
+    });
   // Operator access requests (M10-02, PADR-023): the tenant's admin decides; the request itself is the ops tool's
   registerOperatorAccessRoutes(app, {
     pipeline,
@@ -472,6 +487,9 @@ export function buildServer(deps: {
     ...(deps.registry ? { registry: deps.registry } : {}),
     ...(deps.files ? { files: deps.files } : {}),
   });
+  // M15-IX group B (PADR-111): the short-lived link a messaging provider fetches a staff file through (no login; the token)
+  if (deps.files && deps.mediaLinkKey)
+    registerMediaLinkRoute(app, { db, clock, files: deps.files, limiter, key: deps.mediaLinkKey });
   // Custom field definitions (UI1-12)
   registerCustomFieldRoutes(app, {
     pipeline,

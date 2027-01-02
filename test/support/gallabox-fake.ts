@@ -78,6 +78,8 @@ export class GallaboxFake {
   bigNext = false;
   /** the list endpoints answer an object instead of a list */
   listsAsObject = false;
+  /** a plan that refuses the `Template.Status` webhook event (403, as Gallabox answers 2026-12-31) */
+  planLocksTemplateEvents = false;
   /** the records (not the path) of the template list belong to this account */
   recordsAccountId: string | undefined;
   /** where a 'redirect' fault points */
@@ -89,7 +91,14 @@ export class GallaboxFake {
     this.addTemplate('hello_world', 'en', 'UTILITY', 'approved'); // a real account always has one
   }
 
-  addTemplate(name: string, language: string, category: string, status: string): void {
+  /** `extra` overrides or adds fields of the template record (its `components`, `isSystemTemplate`...) */
+  addTemplate(
+    name: string,
+    language: string,
+    category: string,
+    status: string,
+    extra: Record<string, unknown> = {},
+  ): void {
     const i = this.#templates.length + 1;
     this.#templates.push({
       _id: `tpl-${i}`,
@@ -101,6 +110,7 @@ export class GallaboxFake {
       category,
       id: `tpl-${i}`,
       components: [{ type: 'BODY', text: 'Synthetic body' }],
+      ...extra,
     });
   }
   clearTemplates(): void {
@@ -230,8 +240,19 @@ export class GallaboxFake {
     }
 
     if (m === 'POST' && path === '/devapi/webhooks') {
-      if (typeof b.requestUrl !== 'string' || !Array.isArray(b.events) || b.events.length === 0)
+      if (
+        typeof b.name !== 'string' ||
+        b.name.length === 0 ||
+        typeof b.requestUrl !== 'string' ||
+        !Array.isArray(b.events) ||
+        b.events.length === 0
+      )
         return this.#json(res, 400);
+      if (this.planLocksTemplateEvents && (b.events as unknown[]).includes('Template.Status'))
+        return this.#json(res, 403, {
+          status: 'FORBIDDEN',
+          message: 'Action not allowed - Please upgrade your plan',
+        });
       const id = `wh-${++this.#seq}`;
       this.webhooks.set(id, { id, requestUrl: b.requestUrl, events: b.events, disabled: false });
       return this.#json(res, 200, { id, accountId: this.accountId, events: b.events, disabled: false });

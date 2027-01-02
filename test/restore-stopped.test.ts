@@ -1120,9 +1120,21 @@ describe('the connections that only hold history (M12-04)', () => {
       sha256: manifestDigest(written?.manifest as ExportManifest),
       files: rig.files,
     });
-    // an export of today leaves out two things only, and the clinic is asked about nothing else
+    // an export of today leaves out these things only (M15-S7: the WhatsApp tracking columns until min is 108; M15-DEL1: the
+    // names history keeps of a deleted setting; M15-S111: saved WhatsApp media and the Meta ad names; M15-IX group A: the inbox
+    // setup of teams, chat tags, automatic sharing and availability; group B: internal notes and quick replies; group C: the
+    // AI assistant's set-up), and the clinic is asked about nothing else
     const asked = (await notInConfirmedExport(t.db, s.tenantId)).map((c) => c.code);
-    expect(asked).toEqual(['message_contents', 'emergency_access_notes']);
+    expect(asked).toEqual([
+      'message_contents',
+      'emergency_access_notes',
+      'whatsapp_tracking',
+      'deleted_setting_names',
+      'message_media',
+      'inbox_setup',
+      'inbox_notes_and_quick_replies',
+      'ai_assistant',
+    ]);
     const secrets = new InMemorySecretStore();
     await deleteTenant(t.db, {
       ...actor,

@@ -5,6 +5,7 @@
 // older program version during a rolling deployment or a rollback does not know a newer column).
 // The composition root may read the modules' tables for this, as the offboarding does (src/app/offboarding.ts).
 import { AD_CONNECTION_SECRET_PURPOSE, GOOGLE_PICK_SECRET_PURPOSE } from '../modules/adresult/index.ts';
+import { AI_KEY_PURPOSE } from '../platform/ai/index.ts';
 import { sql, type TenantTx } from '../platform/db/index.ts';
 import { META_PAGE_TOKEN_PURPOSE } from '../platform/leadads/index.ts';
 import { GALLABOX_SECRET_PURPOSE } from '../platform/messaging/index.ts';
@@ -13,6 +14,8 @@ import { WEBHOOK_KEY_PURPOSE } from '../platform/webhooks/index.ts';
 
 export const SECRET_REFERENCE_COLUMNS = [
   'adresult.connection.secret_ref',
+  // M15-IX group C (PADR-110 point 1): a business's own AI key
+  'ai.provider_key.secret_ref',
   'adresult.google_sign_in.secret_ref',
   'inbound.connection_request.secret_ref',
   'inbound.meta_page_connection.secret_ref',
@@ -42,6 +45,8 @@ export const SECRET_MADE_ACTIONS: Readonly<Record<string, readonly string[]>> = 
     Object.values(AD_CONNECTION_SECRET_PURPOSE).map((p) => [p, ['ad_result_connection.connected']]),
   ), // a Google "Pick from a list" sign-in: the pick itself is not audited, the save after it is (when in doubt, kept)
   [GOOGLE_PICK_SECRET_PURPOSE]: ['ad_result_connection.connected'],
+  // M15-IX group C: a business's AI key is saved (a new one) or replaced (the same reference)
+  [AI_KEY_PURPOSE]: ['ai.key_saved', 'ai.key_replaced'],
 };
 
 export const KNOWN_SECRET_PURPOSES: ReadonlySet<string> = new Set(Object.keys(SECRET_MADE_ACTIONS));

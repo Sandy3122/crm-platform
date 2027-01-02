@@ -16,6 +16,9 @@
 !tools/images/prune-packages.ts
 !tools/images/nginx.conf
 !apps/web/
+# the edge image of the starter (tools/images/edge.Dockerfile): Caddy's settings and the operator console's source
+!tools/images/Caddyfile
+!apps/ops/
 
 # Never, also not inside a folder that is let in above: settings and secrets, git, local notes, tests, screenshots,
 # documents, installed packages and earlier build output (the build installs and compiles for itself).
@@ -34,3 +37,5 @@
 **/*.md
 apps/web/tests
 apps/web/playwright.config.ts
+apps/ops/tests
+apps/ops/playwright.config.ts

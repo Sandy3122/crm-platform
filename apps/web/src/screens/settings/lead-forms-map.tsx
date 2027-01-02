@@ -32,6 +32,7 @@ import { MapForm } from './lead-forms-map-form';
 import { fixableByMapping } from './lead-forms-rules';
 import { targetSummary } from './lead-forms-target';
 import { formName, isolate, LIST_PATH, listWords, mapActionWords, reasonWords } from './lead-forms-words';
+import { LeadLogLink } from './lead-log-link';
 
 const QUIET = 'text-[length:var(--text-sm)] text-[var(--color-muted)]';
 const PANEL =
@@ -266,6 +267,9 @@ export function MapScreen({ form, headingRef }: { form: HostedForm; headingRef: 
                 </Badge>
               ) : null}
             </h2>
+            <p className={QUIET}>
+              <LeadLogLink filter={{ sourceKind: 'website_form', sourceId: form.id }} />
+            </p>
             {unmapped.status === 'error' ? (
               <RecordProblem error={unmapped.error} onRetry={() => void unmapped.refetch()} />
             ) : unmapped.data.length === 0 ? (

@@ -23,6 +23,7 @@ import type { Clock } from '../clock/index.ts';
 import { type Database, sql, type TenantTx } from '../db/index.ts';
 import type { ChecklistItem, ConnectionRequestTable } from '../db/schema.ts';
 import { isUuid, uuidv7 } from '../ids.ts';
+import { activeChannelClaims, settleTemplateCategory } from '../inbound/index.ts';
 import type { Logger } from '../log/index.ts';
 import { createAccess, platformPermissions } from '../policy/index.ts';
 import { type ConnectClaim, savesDoneIn } from '../tenancy/connect-guard.ts';
@@ -241,6 +242,12 @@ export interface SettingsConnection {
   readonly locationIds: readonly string[];
   readonly checklistConfirmed: number;
   readonly checklistTotal: number;
+  /**
+   * M15-S5: saved without the channel claim: no template naming the channel has been read with its own keys yet, OR the
+   * claim was refused. The two look the same on purpose on the card (the owner's accepted leftover: connection.ts head). Not removed, and this tenant
+   * holds no active claim of its channel.
+   */
+  readonly waitingForTemplate: boolean;
 }
 
 async function settingsRows(tx: TenantTx, where: { id?: string; includeRemoved: boolean }) {
@@ -280,6 +287,11 @@ async function settingsRows(tx: TenantTx, where: { id?: string; includeRemoved: 
     .select(['connection_id', 'item'])
     .where('connection_id', 'in', ids)
     .execute();
+  // this tenant's own claims only (RLS): another tenant's claim of the same channel id is never seen here
+  const claimed = await activeChannelClaims(
+    tx,
+    rows.map((r) => r.provider_channel_id ?? ''),
+  );
   return rows.map(
     (r): SettingsConnection => ({
       id: r.id,
@@ -304,6 +316,7 @@ async function settingsRows(tx: TenantTx, where: { id?: string; includeRemoved: 
       locationIds: locs.filter((l) => l.connection_id === r.id).map((l) => l.location_id),
       checklistConfirmed: checks.filter((c) => c.connection_id === r.id).length,
       checklistTotal: CHECKLIST_ITEMS.length,
+      waitingForTemplate: r.status !== 'removed' && !claimed.has(r.provider_channel_id ?? ''),
     }),
   );
 }
@@ -336,6 +349,25 @@ export async function lockLiveConnection(
     .executeTakeFirst();
   if (!r || r.status === 'removed') return undefined;
   return { id: r.id, status: r.status, hasWebhook: r.provider_webhook_id !== null };
+}
+
+/**
+ * M15-S8: the secret reference of each of these connections of this tenant (RLS), for reading or changing the Gallabox
+ * region stored with the key pair. Never part of a response; another tenant's id selects nothing.
+ */
+export async function connectionSecretRefs(
+  tx: TenantTx,
+  ids: readonly string[],
+): Promise<Map<string, string>> {
+  const valid = ids.filter((id) => isUuid(id));
+  if (valid.length === 0) return new Map();
+  const rows = await tx.db
+    .selectFrom('inbound.whatsapp_connection')
+    .select(['id', 'secret_ref'])
+    .where('id', 'in', valid)
+    .where('provider', '=', 'gallabox')
+    .execute();
+  return new Map(rows.flatMap((r) => (r.secret_ref ? [[r.id, r.secret_ref] as const] : [])));
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -545,13 +577,14 @@ export async function getSettingsTemplate(tx: TenantTx, id: string): Promise<Set
 }
 
 /**
- * Staff set the platform category of a template the sync registered blocked (the staff action of PADR-081 item 7):
- * only while it awaits its category (a template the provider has categorized is never relabelled here: PADR-035's
- * misclassification risk; a database trigger holds the same rule). The flag is cleared in the same update, so the next
- * template sync writes the provider's real status and category onto it (until then it stays as the sync registered
- * it: DISABLED, never sendable); the sync is queued at once where this registry runs it. The row is locked and the
- * update names the flag, so of two staff at once exactly one wins and the other gets `not_awaiting`. Undefined when
- * the template is not this tenant's.
+ * Staff set the platform category of any template, at any time (the staff action of PADR-081 item 7; M15-TPL-E, owner
+ * 2027-01-01: the sync gives every template WhatsApp's category at once, and this is the optional choice in the CRM).
+ * It is never a way around Meta's category: the effective category is the database's stricter of the two, so a
+ * template Meta calls MARKETING stays effective marketing (and one staff set transactional is then held as
+ * `recategorized_to_marketing`, PADR-035). Sends check the effective category when they go out, so a change to marketing
+ * asks for opt-in from then on; nothing already sent is sent again. The awaiting flag is cleared in the same update and
+ * the template sync is queued at once where this registry runs it. The row is locked, so two staff at once apply one
+ * after the other (the last one stays). Undefined when the template is not this tenant's.
  */
 export async function setTemplatePlatformCategory(
   tx: TenantTx,
@@ -560,7 +593,7 @@ export async function setTemplatePlatformCategory(
   id: string,
   category: 'transactional' | 'marketing',
   correlationId: string,
-): Promise<SettingsTemplate | 'not_awaiting' | undefined> {
+): Promise<SettingsTemplate | undefined> {
   if (!isUuid(id)) return undefined;
   const row = await tx.db
     .selectFrom('inbound.whatsapp_template')
@@ -569,13 +602,7 @@ export async function setTemplatePlatformCategory(
     .forUpdate()
     .executeTakeFirst();
   if (!row) return undefined;
-  const changed = await tx.db
-    .updateTable('inbound.whatsapp_template')
-    .set({ platform_category: category, awaiting_platform_category: false, updated_at: clock.now() })
-    .where('id', '=', id)
-    .where('awaiting_platform_category', '=', true)
-    .executeTakeFirst();
-  if (changed.numUpdatedRows === 0n) return 'not_awaiting';
+  await settleTemplateCategory(tx, id, category, clock, { onlyAwaiting: false });
   if (hasMessagingChecks(registry))
     await scheduleTemplateSync(tx, registry, clock, row.connection_id, correlationId, clock.now());
   return getSettingsTemplate(tx, id);

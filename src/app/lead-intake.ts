@@ -38,7 +38,8 @@ import {
 } from '../modules/contact/index.ts';
 import {
   createInquiry,
-  hasLeadOfMetaLead,
+  type LeadSiteMarks,
+  leadOfMetaLead,
   mapWritable,
   noteUnknownUrlNames,
   type ResolvedVisit,
@@ -51,8 +52,11 @@ import { catalogueFor, listFieldDefinitions, typed } from '../platform/fields/in
 import type { UnmappedAnswer } from '../platform/inbound/form-mapping.ts';
 import { isIdentified, leadIdentity } from '../platform/inbound/lead-identity.ts';
 import type { LeadIntakePort, LeadIntakeRequest, LeadIntakeResult } from '../platform/inbound/port.ts';
+import { isSiteId } from '../platform/inbound/site-id-pattern.ts';
+import { siteIdWebsites, whatsappTrackingReady } from '../platform/inbound/websites.ts';
 import { Grants, type PermissionCatalogue } from '../platform/policy/index.ts';
 import { type FingerprintKeys, isErasedValue } from '../platform/retention/index.ts';
+import { decideReturning } from './returning-label.ts';
 
 export const NEW_LEAD_NAME = 'Lead';
 const REF = /^[A-Za-z0-9_.:-]{1,64}$/;
@@ -137,6 +141,31 @@ async function customValuesOf(
   return { changes, unmapped };
 }
 
+/** M15-S7: the marks and the label of a form's or webhook's lead (the visit's checked marks; schema 108 only). */
+async function formMarks(
+  tx: TenantTx,
+  visit: LeadIntakeRequest['visit'],
+  knownNumber: boolean,
+): Promise<LeadSiteMarks | undefined> {
+  if (!(await whatsappTrackingReady(tx))) return undefined;
+  // isolation review L2: the site's own id is kept only when it is an id of one of the business's `site_id` websites (its
+  // pattern, as a whole); anything else a page put there is dropped
+  const raw = visit?.siteVisitorId;
+  const siteVisitorId =
+    raw !== undefined && (await siteIdWebsites(tx)).some((w) => isSiteId(w.pattern, raw)) ? raw : undefined;
+  const label = await decideReturning(tx, {
+    knownNumber,
+    siteVisitorId,
+    visitorId: visit?.visitorId,
+  });
+  return {
+    siteVisitorId,
+    whatsappRef: visit?.whatsappRef,
+    returningKind: label.kind,
+    sameVisitorLeadId: label.sameVisitorLeadId,
+  };
+}
+
 /** A visit that could not be used (M16-03a): ids, a step and a database error code; never a value or a name. */
 export interface VisitFault {
   tenantId: string;
@@ -178,8 +207,11 @@ export function createLeadIntake(deps: {
       };
       // M12-05: the inbox entry is the dedupe, but a restore can lose it and keep the Lead. The sweep then brings the lead
       // again: a second Lead, and the clinic's own workflow could write to the patient twice
-      if (req.channel === 'meta_form' && (await hasLeadOfMetaLead(tx, req.leadRef)))
-        return { outcome: 'already_here' };
+      if (req.channel === 'meta_form') {
+        const here = await leadOfMetaLead(tx, req.leadRef);
+        // M15-L5b: with the Lead that holds it, so the lead log links it
+        if (here !== undefined) return { outcome: 'already_here', inquiryId: here };
+      }
       // one rule for the submit route and for processing (lead-identity.ts): a mapped Location must exist in this tenant
       const who = await leadIdentity(tx, intake);
       if (!isIdentified(who)) return { outcome: 'not_identified' };
@@ -203,9 +235,11 @@ export function createLeadIntake(deps: {
       }
 
       const matches = new Set<string>();
-      if (phone !== undefined)
+      // M15-S7: a lead from a chat belongs to the thread's own Contact (the inbound identity already decided it); never matched again
+      if (req.chat !== undefined) matches.add(req.chat.contactId);
+      else if (phone !== undefined)
         for (const id of await findContactsByPoint(tx, { kind: 'phone', value: phone })) matches.add(id);
-      if (email !== undefined)
+      if (email !== undefined && req.chat === undefined)
         for (const id of await findContactsByPoint(tx, { kind: 'email', value: email })) matches.add(id);
       let contactId = matches.size === 1 ? [...matches][0] : undefined;
       let newContact = false;
@@ -213,8 +247,11 @@ export function createLeadIntake(deps: {
       if (contactId !== undefined) {
         const existing = await getContact(tx, contactId);
         // an erased or merged match is never the person (the module answers it as gone): make a new Contact instead
-        if (!existing || existing.status !== 'active') contactId = undefined;
-        else contactLocation = existing.locationId;
+        if (existing?.status !== 'active') {
+          // the thread's Contact went between the thread and here (an erasure waits on its lock, so this is a fault): retry
+          if (req.chat !== undefined) throw new Error('chat_contact_gone');
+          contactId = undefined;
+        } else contactLocation = existing.locationId;
       }
       const locationId = mapped?.id ?? contactLocation ?? first?.id;
       if (locationId === undefined) throw new Error('no_location'); // a tenant without a Location: retry, then dead
@@ -235,6 +272,20 @@ export function createLeadIntake(deps: {
         if (email !== undefined && !have.some((pt) => pt.kind === 'email' && pt.value === email))
           await addContactPoint(c, contactId, { kind: 'email', value: email });
       }
+
+      // M15-S7 (PADR-105 decisions 11 and 14; review M6): a lead from a chat brings its label; a website form or an incoming webhook
+      // gets the website marks of its visit and its label here, decided as for a chat (known before = `known_number`). Decided before
+      // the lead exists, so it never finds itself; nothing on schema 107 (createInquiry writes the marks only on 108).
+      const siteMarks = req.chat
+        ? {
+            siteVisitorId: req.chat.siteVisitorId,
+            whatsappRef: req.chat.whatsappRef,
+            returningKind: req.chat.returningKind,
+            sameVisitorLeadId: req.chat.sameVisitorLeadId,
+          }
+        : req.channel === 'website' || req.channel === 'webhook'
+          ? await formMarks(tx, req.visit, !newContact)
+          : undefined;
 
       const custom = deps.permissions
         ? await customValuesOf(tx, intake.inquiryFields, resolved?.fields)
@@ -268,17 +319,24 @@ export function createLeadIntake(deps: {
         ...(req.attribution.adId ? { adId: req.attribution.adId } : {}),
         ...(req.attribution.adsetId ? { adsetId: req.attribution.adsetId } : {}),
         ...(req.attribution.campaignId ? { campaignId: req.attribution.campaignId } : {}),
+        // M15-S111: the Meta campaign, ad set and ad names, written once with the lead (from schema 111)
+        ...(req.attribution.campaignName ? { campaignName: req.attribution.campaignName } : {}),
+        ...(req.attribution.adsetName ? { adsetName: req.attribution.adsetName } : {}),
+        ...(req.attribution.adName ? { adName: req.attribution.adName } : {}),
         organic: req.attribution.organic,
         provenance: 'captured',
         firstTouchAt: req.submittedAt,
         // M16-08f F2a: a request the person made here (a form, a webhook, a Meta lead form), written once with the lead; the
         // only writer, so a lead typed by staff or sent through the public API never has it
         // (not when the time of the request could not be proven: a webhook's mapped "submitted at" missing or unusable)
-        ...(req.requestNotProven ? {} : { requestChannel: req.channel }),
+        // M15-S7: a chat has no request channel of its own yet (the column takes website, webhook and meta_form only)
+        ...(req.requestNotProven || req.channel === 'whatsapp' ? {} : { requestChannel: req.channel }),
         // only a Meta lead id is kept as one; a website's submission id is the page's own (its entry is the dedupe)
         ...(req.channel === 'meta_form' && REF.test(req.leadRef)
           ? { identifiers: { metaLeadId: req.leadRef } }
           : {}),
+        // M15-S7: the website marks and the New / Returning label of a lead from a chat or a form, written with the lead
+        ...(siteMarks ? { siteMarks } : {}),
       });
 
       // names the business has not chosen: listed by name only, never waiting for another lead
