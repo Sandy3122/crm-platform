@@ -42,7 +42,7 @@ export const routes: Record<string, NonNullable<RouteObject['lazy']>> = {
 // Pages that came out of Settings into the side menu (M16-07a); the files stay here, the routes answer at the new
 // addresses. The old addresses are redirected by nav/legacy.ts.
 export const movedRoutes: Record<string, NonNullable<RouteObject['lazy']>> = {
-  '/team/people': () => import('./team.tsx'),
+  '/team/people': () => import('./small-pages').then((m) => ({ Component: m.Team })),
   '/team/roles': () => import('./small-pages').then((m) => ({ Component: m.Roles })),
   '/team/field-visibility': () => import('./small-pages').then((m) => ({ Component: m.FieldVisibility })),
   '/products': () => import('./small-pages').then((m) => ({ Component: m.Products })),
