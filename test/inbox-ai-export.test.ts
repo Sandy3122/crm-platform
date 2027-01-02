@@ -8,6 +8,7 @@ import { registerConversationPermissions as convPerms } from '../src/modules/con
 import { TestClock } from '../src/platform/clock/index.ts';
 import { EXPORT_FORMAT_VERSION, type ExportManifest, requestExport } from '../src/platform/export/index.ts';
 import { createFiles, type Files } from '../src/platform/files/index.ts';
+import { addStaffMember, removeMembership } from '../src/platform/identity/index.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
 import { createAccess, platformPermissions } from '../src/platform/policy/index.ts';
 import { restoreTenant } from '../src/platform/restore/index.ts';
@@ -19,6 +20,7 @@ import { WorkerPool } from '../src/platform/work/index.ts';
 import { grantPermissions } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 import { exportFileKey } from './support/export-files.ts';
+import { testKeys } from './support/identity.ts';
 import { moveEarlierExport as moveTenant } from './support/move.ts';
 
 const OPS = { operator: 'ops.handle', ticket: 'OPS-1900' };
@@ -379,5 +381,140 @@ describe('export and restore of the inbox notes, quick replies and the AI set-up
     expect(await dbRows('conversation.note', a.tenantId)).toEqual([]);
     expect(await dbRows('conversation.note_mention', a.tenantId)).toEqual([]);
     expect(report.missingReferences.conversation_notes).toBe(1);
+  }, 240_000);
+
+  // --- review L2: a mention is not given back to a person whose access changed since the export ---
+  /** a second staff member with a role of their own, named in a mention of the business's note */
+  async function mentionedStaff(b: Biz, label: string) {
+    const { membershipId } = await addStaffMember(t.db, testKeys(), {
+      tenantId: b.tenantId,
+      email: `inbox-ai-${label}-${++seq}@example.invalid`,
+    });
+    await grantPermissions(t.db, b.tenantId, { kind: 'membership', id: membershipId }, [
+      'conversations.view',
+    ]);
+    await root.query(
+      `insert into conversation.note_mention (tenant_id, note_id, membership_id, conversation_id, created_at) values ($1, $2, $3, $4, $5)`,
+      [b.tenantId, b.note, membershipId, b.chat, clock.now()],
+    );
+    return membershipId;
+  }
+  const mentioned = async (b: Biz) =>
+    ((await dbRows('conversation.note_mention', b.tenantId)) as { membership_id: string }[]).map(
+      (r) => r.membership_id,
+    );
+  const loseNotesAndMentions = async (b: Biz) => {
+    await root.query('delete from conversation.note_mention where tenant_id = $1', [b.tenantId]);
+    await root.query('delete from conversation.note where tenant_id = $1', [b.tenantId]);
+  };
+
+  it('a member removed and reactivated since the export: the note comes back, their mention does not; an untouched member keeps theirs', async () => {
+    const a = await business('h');
+    const changed = await mentionedStaff(a, 'changed');
+    const exportId = await takeExport(a);
+    // removed (the removal drops their mentions and roles), then reactivated: a Membership audit row the export does not hold
+    await t.db.withTenant(a.tenantId, (tx) => removeMembership(tx, changed, clock.now()));
+    await root.query(
+      `update iam.membership set status = 'active', removed_at = null where tenant_id = $1 and id = $2`,
+      [a.tenantId, changed],
+    );
+    await root.query(
+      `insert into platform.audit_log (tenant_id, id, at, actor_type, actor_id, action, entity_type, entity_id, correlation_id, data)
+       values ($1, $2, $3, 'membership', $4, 'membership.reactivated', 'membership', $5, $6, '{}')`,
+      [a.tenantId, uuidv7(), clock.now(), a.member, changed, uuidv7()],
+    );
+    await loseNotesAndMentions(a);
+    await enter(a.tenantId);
+    await restoreTenant(deps(), { tenantId: a.tenantId, exportId, confirm: true, ...OPS });
+    const n = (await dbRows('conversation.note', a.tenantId)) as { id: string; body: string | null }[];
+    expect(n.map((r) => r.id)).toEqual([a.note]);
+    expect(n[0]?.body).toBe('Synthetic note h');
+    // the control: the author's own mention is back, so the test cannot pass by restoring nothing
+    expect(await mentioned(a)).toEqual([a.member]);
+  }, 240_000);
+
+  it('a member whose role assignment the same restore gives back still gets their mention back', async () => {
+    const a = await business('i');
+    const lost = await mentionedStaff(a, 'lost');
+    const assignments = async () =>
+      (
+        await root.query(
+          `select id::text from iam.role_assignment where tenant_id = $1 and membership_id = $2`,
+          [a.tenantId, lost],
+        )
+      ).rows.map((r: { id: string }) => r.id);
+    const before = await assignments();
+    expect(before).toHaveLength(1);
+    const exportId = await takeExport(a);
+    await root.query(`delete from iam.role_assignment where tenant_id = $1 and membership_id = $2`, [
+      a.tenantId,
+      lost,
+    ]);
+    await loseNotesAndMentions(a);
+    await enter(a.tenantId);
+    await restoreTenant(deps(), { tenantId: a.tenantId, exportId, confirm: true, ...OPS });
+    // the grant is back, written by the restore itself (access.role_restored about the Membership) ...
+    expect(await assignments()).toEqual(before);
+    expect(
+      (
+        await root.query(
+          `select count(*)::int n from platform.audit_log where tenant_id = $1 and entity_id = $2 and action = 'access.role_restored'`,
+          [a.tenantId, lost],
+        )
+      ).rows[0].n,
+    ).toBe(1);
+    // ... and that row does not count as a change made since the export
+    expect((await mentioned(a)).sort()).toEqual([a.member, lost].sort());
+  }, 240_000);
+
+  // --- review L5: an AI job left on without its provider's key is named ---
+  const loseAiSetup = async (b: Biz, { key }: { key: boolean }) => {
+    await root.query('delete from ai.job_config where tenant_id = $1', [b.tenantId]);
+    if (key) await root.query('delete from ai.provider_key where tenant_id = $1', [b.tenantId]);
+  };
+
+  it('a restore that leaves the automatic reply on with no key for its provider names the job', async () => {
+    const a = await business('j');
+    const exportId = await takeExport(a);
+    await loseAiSetup(a, { key: true }); // keys are never restored: the business enters its key again
+    await enter(a.tenantId);
+    const report = await restoreTenant(deps(), { tenantId: a.tenantId, exportId, confirm: true, ...OPS });
+    expect((await dbRows('ai.job_config', a.tenantId)) as { enabled: boolean }[]).toMatchObject([
+      { enabled: true },
+    ]);
+    expect(await dbRows('ai.provider_key', a.tenantId)).toEqual([]);
+    expect(report.attention?.ai_key_missing).toEqual({ count: 1, ids: ['auto_reply'] });
+  }, 240_000);
+
+  it('no such name when the key row is there, or when the job is off', async () => {
+    // the key is there (only the job was lost)
+    const withKey = await business('k');
+    const idKey = await takeExport(withKey);
+    await loseAiSetup(withKey, { key: false });
+    await enter(withKey.tenantId);
+    const r1 = await restoreTenant(deps(), {
+      tenantId: withKey.tenantId,
+      exportId: idKey,
+      confirm: true,
+      ...OPS,
+    });
+    expect(await dbRows('ai.job_config', withKey.tenantId)).toHaveLength(1);
+    expect(r1.attention?.ai_key_missing).toBeUndefined();
+    // the job is off (and no key)
+    const off = await business('l');
+    await root.query(`update ai.job_config set enabled = false where tenant_id = $1`, [off.tenantId]);
+    const idOff = await takeExport(off);
+    await loseAiSetup(off, { key: true });
+    await enter(off.tenantId);
+    const r2 = await restoreTenant(deps(), {
+      tenantId: off.tenantId,
+      exportId: idOff,
+      confirm: true,
+      ...OPS,
+    });
+    expect((await dbRows('ai.job_config', off.tenantId)) as { enabled: boolean }[]).toMatchObject([
+      { enabled: false },
+    ]);
+    expect(r2.attention?.ai_key_missing).toBeUndefined();
   }, 240_000);
 });
