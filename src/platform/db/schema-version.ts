@@ -138,7 +138,11 @@
 // M15-IX group C: latest moves to 116, min stays 108. The AI keys, the model per job, the business's AI settings, the AI log and
 // the "Sent by AI" marker are read and written only after aiReady (schema 116); below it the AI routes answer 503
 // schema_out_of_range and no auto-reply is queued.
-export const SUPPORTED_SCHEMA = { min: 108, latest: 116 } as const;
+// M15 follow-up (export of groups B and C, format 19): min moves to 116, latest stays. The export and the restore name
+// conversation.note, note_mention, quick_reply, the ai tables and conversation.message_stub.sent_by_ai, which schema 115 and
+// below do not have, so every export would fail (42P01 / 42703) there. 116 is the schema live on the starter; a build of before
+// this (min 108) runs on 116 too, so a rolling deploy is safe.
+export const SUPPORTED_SCHEMA = { min: 116, latest: 116 } as const;
 
 export function schemaInRange(version: number | null): boolean {
   return version !== null && version >= SUPPORTED_SCHEMA.min;
