@@ -69,10 +69,10 @@ import {
   canSendTemplate,
   getConversation,
   getTemplate,
-  sendableTemplateShape,
   isWindowOpen,
   saidStop,
   saidStopAnywhere,
+  sendableTemplateShape,
 } from '../inbound/index.ts';
 import { tryLockSender } from '../inbound/raw-messages.ts';
 import type { Counter, Logger, MetricsRegistry } from '../log/index.ts';
