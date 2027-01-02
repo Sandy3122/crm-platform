@@ -83,6 +83,7 @@ const files = () => createFiles({ dir: join(dir, 'files'), encryptionKey: FILES_
 const FILES_KEY = randomBytes(32);
 const LINK_KEY = mediaLinkKey(FILES_KEY);
 const sims = new Map<string, SimulatedChannel>();
+const logLines: string[] = [];
 
 beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), 'media-send-'));
@@ -96,7 +97,15 @@ beforeAll(async () => {
     ...createSendDeps({
       clock,
       registry,
-      logger: createLogger({ clock, destination: { write: () => true } as never }),
+      logger: createLogger({
+        clock,
+        destination: {
+          write: (line: string) => {
+            logLines.push(line);
+            return true;
+          },
+        } as never,
+      }),
       metrics: new MetricsRegistry(),
       publicBaseUrl: PUBLIC,
       mediaLinkKey: LINK_KEY,
@@ -114,6 +123,7 @@ beforeAll(async () => {
   // the module's kinds: the end of an unsent upload and the file's deletion
   registerConversationKinds(registry, { clock, media: { files: f, download: undefined } });
   api = await startApi(t.db, clock, {
+    logSink: (line) => logLines.push(line),
     registry,
     permissions,
     files: f,
@@ -540,71 +550,92 @@ describe('a staff photo or file, through the one send path and the one-time link
 });
 
 describe('M15-TPL-SEND follow-up: a template with an image header and a link button', () => {
+  const body = 'Hi {{variable_1}}, your card is attached.';
+  const card = {
+    providerTemplateId: 'tp_card',
+    name: 'visit_card',
+    language: 'en',
+    category: 'UTILITY',
+    status: 'APPROVED',
+    shape: {
+      body,
+      variables: ['variable_1'],
+      header: 'image',
+      sample: false,
+      unsupported: null,
+      urlButtons: [{ index: 1, url: 'https://example.invalid/visit/{{1}}' }],
+    },
+  } as const;
+  // a link whose whole address is the ending: only the origin rule keeps it on the template's own site
+  const bare = {
+    providerTemplateId: 'tp_bare',
+    name: 'visit_link',
+    language: 'en',
+    category: 'UTILITY',
+    status: 'APPROVED',
+    shape: {
+      body: 'Hi {{variable_1}}.',
+      variables: ['variable_1'],
+      header: 'none',
+      sample: false,
+      unsupported: null,
+      urlButtons: [{ index: 0, url: 'https://example.invalid{{1}}' }],
+    },
+  } as const;
+  const noTasks = {
+    clock,
+    affectedBookings: async () => [],
+    tasks: { deadlineTasks: async () => undefined },
+  } as unknown as Parameters<typeof applyTemplates>[0];
+  const register = (w: World) =>
+    t.db.withTenant(w.tenantId, (tx) => applyTemplates(noTasks, tx, w.connId, [card, bare]));
+  const asha = 'Synthetic-Asha-Tpl';
+  const ending = 'Synthetic-Ending-Quince';
+  const tpl = (over: Record<string, unknown> = {}) => ({
+    template_name: 'visit_card',
+    language: 'en',
+    body_values: { variable_1: asha },
+    button_values: [{ index: 1, text: ending }],
+    ...over,
+  });
+  const sentCount = (w: World) => w.sim.controls.messages.length;
+
   it('needs the header file of the right kind and the link text; what goes out is the file by its one-time link and the text, and the thread shows the filled body', async () => {
     const w = await world('Media template');
-    const body = 'Hi {{variable_1}}, your card is attached.';
-    const card = {
-      providerTemplateId: 'tp_card',
-      name: 'visit_card',
-      language: 'en',
-      category: 'UTILITY',
-      status: 'APPROVED',
-      shape: {
-        body,
-        variables: ['variable_1'],
-        header: 'image',
-        sample: false,
-        unsupported: null,
-        urlButtons: [{ index: 1, url: 'https://example.invalid/visit/{{1}}' }],
-      },
-    } as const;
-    const noTasks = {
-      clock,
-      affectedBookings: async () => [],
-      tasks: { deadlineTasks: async () => undefined },
-    } as unknown as Parameters<typeof applyTemplates>[0];
-    await t.db.withTenant(w.tenantId, (tx) => applyTemplates(noTasks, tx, w.connId, [card]));
+    await register(w);
     const th = await thread(w);
-    const tpl = {
-      template_name: 'visit_card',
-      language: 'en',
-      body_values: { variable_1: 'Asha' },
-      button_values: [{ index: 1, text: 'abc-123' }],
-    };
     const listed = await json(
       await fetch(`${api.base}/v1/conversations/${th.id}/templates`, withSession(w.agent.cookie)),
     );
-    expect(listed.json.data[0]).toMatchObject({
+    expect(listed.json.data.find((x: Json) => x.name === 'visit_card')).toMatchObject({
       header: 'image',
       url_buttons: [{ index: 1, url: 'https://example.invalid/visit/{{1}}' }],
     });
 
     // no file, a file of another kind, and no link text: each refused, nothing queued
-    const none = await reply(w.agent, th.id, tpl);
+    const none = await reply(w.agent, th.id, tpl());
     expect(none.status).toBe(400);
     expect(none.json.errors).toEqual([{ field: 'attachment_id', code: 'required' }]);
     const pdf = await upload(w.agent, th.id, PDF, 'application/pdf');
-    expect((await reply(w.agent, th.id, { ...tpl, attachment_id: pdf.json.id })).json.errors).toEqual([
+    expect((await reply(w.agent, th.id, tpl({ attachment_id: pdf.json.id }))).json.errors).toEqual([
       { field: 'attachment_id', code: 'header_type' },
     ]);
     const png = await upload(w.agent, th.id, PNG, 'image/png');
-    const noText = await reply(w.agent, th.id, { ...tpl, button_values: [], attachment_id: png.json.id });
+    const noText = await reply(w.agent, th.id, tpl({ button_values: [], attachment_id: png.json.id }));
     expect(noText.json.errors).toEqual([{ field: 'button_values.1', code: 'required' }]);
-    expect((await reply(w.agent, th.id, { ...tpl, attachment_id: png.json.id, text: 'no' })).status).toBe(
-      400,
-    );
+    expect((await reply(w.agent, th.id, tpl({ attachment_id: png.json.id, text: 'no' }))).status).toBe(400);
     await drain(sendPool);
-    expect(w.sim.controls.messages).toHaveLength(0);
+    expect(sentCount(w)).toBe(0);
 
-    const sent = await reply(w.agent, th.id, { ...tpl, attachment_id: png.json.id });
+    const sent = await reply(w.agent, th.id, tpl({ attachment_id: png.json.id }));
     expect(sent.status).toBe(202);
     await drain(sendPool);
     const content = w.sim.controls.messages.at(-1)?.request.content;
     expect(content).toMatchObject({
       kind: 'template',
       templateName: 'visit_card',
-      bodyValues: { variable_1: 'Asha' },
-      urlButtonValues: [{ index: 1, text: 'abc-123' }],
+      bodyValues: { variable_1: asha },
+      urlButtonValues: [{ index: 1, text: ending }],
       header: { media: 'image', mimeType: 'image/png', name: 'image.png' },
     });
     const link = content?.kind === 'template' ? content.header?.link : undefined;
@@ -613,6 +644,76 @@ describe('M15-TPL-SEND follow-up: a template with an image header and a link but
     const msgs = await json(
       await fetch(`${api.base}/v1/conversations/${th.id}/messages?order=newest`, withSession(w.agent.cookie)),
     );
-    expect(msgs.json.data[0].body).toBe('Hi Asha, your card is attached.');
+    expect(msgs.json.data[0].body).toBe(`Hi ${asha}, your card is attached.`);
+
+    // nothing of the values, the link token or the number is in the logs or the audit rows (codes and ids only)
+    const token = (link as string).split('/').at(-1) as string;
+    const needles = [ending, token, asha, th.digits].map((n) => n.toLowerCase());
+    for (const line of logLines)
+      for (const n of needles) expect(line.toLowerCase(), 'a log line').not.toContain(n);
+    const pg = await t.raw('postgres');
+    for (const table of ['platform.audit_log', 'platform.change_entry', 'platform.business_event']) {
+      const r = await pg.query<{ n: string }>(
+        `select count(*)::text as n from ${table} x where ${needles.map((_, i) => `strpos(lower(x::text), $${i + 1}) > 0`).join(' or ')}`,
+        needles,
+      );
+      expect(Number(r.rows[0]?.n), table).toBe(0);
+    }
+  });
+
+  it("another person's, another chat's and another business's upload answer 404 with nothing sent; a viewer is refused 403", async () => {
+    const w = await world('Media template callers');
+    await register(w);
+    await register(B); // business B has the same template, so the only thing that can refuse is the upload itself
+    const th = await thread(w);
+    const other = await thread(w);
+    const bTh = await thread(B);
+    const theirs = await upload(w.agent2, th.id, PNG, 'image/png'); // a colleague's upload, on this chat
+    const elsewhere = await upload(w.agent, other.id, PNG, 'image/png'); // my own, but on another chat
+    const mine = await upload(w.agent, th.id, PNG, 'image/png');
+    const sentBefore = [sentCount(w), sentCount(B)];
+    for (const [caller, chat, id] of [
+      [w.agent, th.id, theirs.json.id],
+      [w.agent, th.id, elsewhere.json.id],
+      [B.agent, bTh.id, mine.json.id], // business B's agent, on B's own chat, with A's upload id
+    ] as const) {
+      const r = await reply(caller, chat, tpl({ attachment_id: id }));
+      expect(r.status).toBe(404);
+    }
+    const viewer = await reply(w.viewer, th.id, tpl({ attachment_id: mine.json.id }));
+    expect(viewer.status).toBe(403);
+    await drain(sendPool);
+    expect([sentCount(w), sentCount(B)]).toEqual(sentBefore);
+    // the upload was never taken: its owner can still send it
+    expect((await reply(w.agent, th.id, tpl({ attachment_id: mine.json.id }))).status).toBe(202);
+  });
+
+  it('a link ending keeps the template address on its own site: a space, a control character, a backslash or a change of site is refused and never echoed', async () => {
+    const w = await world('Media template ending');
+    await register(w);
+    const th = await thread(w);
+    const base = { template_name: 'visit_link', language: 'en', body_values: { variable_1: asha } };
+    const wrong = [
+      'has space',
+      'tab\there',
+      'back\\slash',
+      'ctl\u0001',
+      '.evil.example',
+      '@evil.example',
+      ':81/x',
+    ];
+    for (const text of wrong) {
+      const r = await reply(w.agent, th.id, { ...base, button_values: [{ index: 0, text }] });
+      expect(r.status, text).toBe(400);
+      expect(r.json.errors, text).toEqual([{ field: 'button_values.0', code: 'invalid' }]);
+      expect(r.text).not.toContain('evil');
+    }
+    await drain(sendPool);
+    expect(sentCount(w)).toBe(0);
+    // a plain ending on the same site goes out, and an encoded one is kept as it is
+    for (const text of ['/orders/1234', '/a%20b']) {
+      const r = await reply(w.agent, th.id, { ...base, button_values: [{ index: 0, text }] });
+      expect(r.status, text).toBe(202);
+    }
   });
 });
