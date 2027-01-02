@@ -1858,9 +1858,9 @@ Open follow-ups:
 
 ## M15-L6: Lead log like an API log, with the UTM values shown (owner, 2027-01-02)
 
-Status: built on branch `m15-leadlog-v2` (from `main` @ `1268800c`), not pushed, not in `main`, not deployed · Migration: no ·
+Status: done; live on AWS from `a7456598` (task definitions revision 17), merged by PR #369 · Migration: no ·
 Changes `infra/`: no · API: additive (one new route `POST /v1/lead-log/search`, new optional fields, two new enum values; the
-oasdiff lines wait for the owner, see below).
+owner approved the 14 oasdiff lines on 2027-01-02).
 
 The owner's words: "Lead logs means it should clearly like this what we are getting and everything. we are tracking the UTM
 params right those should also show properly." Then: show it like the Ledsak "Api Logs" screen, and make it responsive.
@@ -1943,11 +1943,8 @@ load 93.77 of 170 kB.
 Screenshots (local, git-ignored): `apps/web/screenshots/leadlog-v2/after-*.png`, `fix-*.png` (375, 768, 1440, right-to-left,
 dark, the refused state) and `sheet-bottom-*.png` (the sheet scrolled to its end at four sizes).
 
-Owner:
-- Approve the oasdiff lines. The check finds 4 errors, all `response-property-enum-value-added` (`no_lead` and
-  `website_tracking` on the list and the detail). Adding ignore lines for them was refused by the agent's safety check, and the
-  10 added optional-property lines in `api/oasdiff-ignore.txt` are left uncommitted in the worktree for the owner.
-- `npm run api:changelog` after the approval.
+Owner: approved the 14 additive oasdiff lines ("Continue", 2027-01-02); committed in `a7456598`, `npm run api:changelog` run
+(no change). GitHub run green on `a7456598`; deployed with no migration; edge test passed and the api and worker logs had no errors.
 
 Follow-ups:
 - Search does not read the kept webhook bodies (a word that only came in a webhook's body is not found).
