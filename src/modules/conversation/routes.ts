@@ -309,6 +309,36 @@ const emptyBody = (body: unknown): null => {
 const REPLY_TEXT_MAX = 4096;
 /** WhatsApp's limit for the words under a photo, video or file */
 const CAPTION_MAX = 1024;
+const LINK_VARIABLE = /\{\{\s*[^{}]+?\s*\}\}/;
+
+/**
+ * Whether a link button's ending is safe: no whitespace, control character or backslash, and the whole address (the template's
+ * own address with `{{1}}` replaced) has the same origin as the part of the address before `{{1}}`, so an ending can never turn
+ * the link to another site (`@host`, `.other.example`, `//host`).
+ */
+export function linkEndingOk(address: string, text: string): boolean {
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are exactly what is refused
+  if (/[\s\u0000-\u001f\u007f\\]/.test(text)) return false;
+  try {
+    // the origin the template itself fixes: the part of the address before the variable (a variable that is part of the host
+    // or before it leaves no origin, and every ending is then refused)
+    const at = LINK_VARIABLE.exec(address)?.index;
+    if (at === undefined) return false;
+    const known = new URL(address.slice(0, at)).origin;
+    return known !== 'null' && new URL(address.replace(LINK_VARIABLE, () => text)).origin === known;
+  } catch {
+    return false;
+  }
+}
+
+/** The name a template's header file goes by (the staff member's own file name is never read by the API) */
+const HEADER_FILE_NAME: Readonly<Record<string, string>> = {
+  'image/jpeg': 'image.jpg',
+  'image/png': 'image.png',
+  'video/mp4': 'video.mp4',
+  'video/3gpp': 'video.3gp',
+  'application/pdf': 'document.pdf',
+};
 
 const bad = (field: string, code: string): never => {
   throw new ProblemError('bad_request', { errors: [{ field, code }] });
@@ -1425,7 +1455,12 @@ export function registerConversationRoutes(
     template_name?: string;
     language?: string;
     body_values?: Record<string, string>;
-    /** M15-IX group B (PADR-111): a photo or file the caller uploaded for this chat; `text` is then its caption */
+    /** what replaces `{{1}}` in each link button of the template, by the button's 0-based position */
+    button_values?: { index: number; text: string }[];
+    /**
+     * M15-IX group B (PADR-111): a photo or file the caller uploaded for this chat; `text` is then its caption. With a template
+     * (M15-TPL-SEND follow-up): the file of the template's image, video or document header.
+     */
     attachment_id?: string;
   }
   app.post<{ Params: { id: string }; Body: ReplyBody }>(
@@ -1444,6 +1479,19 @@ export function registerConversationRoutes(
               maxProperties: 50,
               additionalProperties: { type: 'string', maxLength: 1024 },
             },
+            button_values: {
+              type: 'array',
+              maxItems: 10,
+              items: {
+                type: 'object',
+                required: ['index', 'text'],
+                additionalProperties: NOTHING,
+                properties: {
+                  index: { type: 'integer', minimum: 0, maximum: 9 },
+                  text: { type: 'string', minLength: 1, maxLength: 512 },
+                },
+              },
+            },
             attachment_id: BODY_ID,
           },
         },
@@ -1457,21 +1505,31 @@ export function registerConversationRoutes(
         const isFile = b.attachment_id !== undefined;
         const isText = b.text !== undefined && !isFile;
         const isTemplate =
-          b.template_name !== undefined || b.language !== undefined || b.body_values !== undefined;
-        if (isFile && isTemplate) bad('body', 'text_or_template');
+          b.template_name !== undefined ||
+          b.language !== undefined ||
+          b.body_values !== undefined ||
+          b.button_values !== undefined;
+        // a file goes alone (a photo or file with its caption) or as the header file of a template (which has no text of ours)
+        if (isFile && isTemplate && (b.template_name === undefined || b.text !== undefined))
+          bad('body', 'text_or_template');
         if (!isFile && isText === isTemplate) bad('body', 'text_or_template');
+        const plainFile = isFile && !isTemplate;
         if (isText && (b.text ?? '').trim().length === 0) bad('text', 'required');
         // M15-IX group B (PADR-111): a staff file is the caller's own upload on this chat (404 otherwise), sent inside the window
         // only (the send path refuses it `outside_window` as a text); its caption is the text, none for audio
         if (isFile) {
           if (p.principal.kind !== 'membership') throw new ProblemError('forbidden');
           await requireNotes(p.tx);
-          if (b.text !== undefined && (b.text.trim().length === 0 || b.text.length > CAPTION_MAX))
+          if (
+            plainFile &&
+            b.text !== undefined &&
+            (b.text.trim().length === 0 || b.text.length > CAPTION_MAX)
+          )
             bad('text', 'invalid');
         }
         if (isTemplate && (b.template_name === undefined || b.language === undefined))
           bad(b.template_name === undefined ? 'template_name' : 'language', 'required');
-        const field = isFile ? 'attachment_id' : isText ? 'text' : 'template_name';
+        const field = plainFile ? 'attachment_id' : isText ? 'text' : 'template_name';
         const sendPath = deps.sendPath;
         if (!sendPath) throw new Error('conversation reply: no send path wired');
         const ch = (await threadChannelsOf(p.tx, [cur.id])).get(cur.id);
@@ -1484,6 +1542,8 @@ export function registerConversationRoutes(
         // the sync has not read yet goes as before.
         let bodyValues: Record<string, string> = b.body_values ?? {};
         let recorded: string | null = isText ? (b.text as string) : null;
+        let headerKind: 'image' | 'video' | 'document' | null = null;
+        let urlButtonValues: { index: number; text: string }[] = [];
         if (isTemplate) {
           const shape = await sendableTemplateShape(
             p.tx,
@@ -1501,7 +1561,33 @@ export function registerConversationRoutes(
             const given = bodyValues;
             bodyValues = Object.fromEntries(shape.variables.map((v) => [v, (given[v] as string).trim()]));
             recorded = fillTemplate(shape.body, bodyValues).slice(0, BODY_MAX);
-          }
+            // The header file of an image, video or document header, and the text of each link button that ends in a
+            // variable: both are asked for by the template itself, so a value the template does not have is refused
+            // (a file) or left out (a button), never sent.
+            headerKind =
+              shape.header === 'image' || shape.header === 'video' || shape.header === 'document'
+                ? shape.header
+                : null;
+            if (headerKind !== null && !isFile) bad('attachment_id', 'required');
+            if (headerKind === null && isFile) bad('attachment_id', 'not_needed');
+            const given2 = new Map((b.button_values ?? []).map((v) => [v.index, v.text.trim()]));
+            const lacking = shape.urlButtons.filter((u) => (given2.get(u.index) ?? '') === '');
+            if (lacking.length > 0)
+              throw new ProblemError('bad_request', {
+                errors: lacking.map((u) => ({ field: `button_values.${u.index}`, code: 'required' })),
+              });
+            // a link in the business's name must not point somewhere else: the text may not carry a space, a control character
+            // or a backslash, and the full address keeps the template's own origin. The text is never named in the refusal.
+            const wrong = shape.urlButtons.filter((u) => !linkEndingOk(u.url, given2.get(u.index) as string));
+            if (wrong.length > 0)
+              throw new ProblemError('bad_request', {
+                errors: wrong.map((u) => ({ field: `button_values.${u.index}`, code: 'invalid' })),
+              });
+            urlButtonValues = shape.urlButtons.map((u) => ({
+              index: u.index,
+              text: given2.get(u.index) as string,
+            }));
+          } else if (isFile) bad('attachment_id', 'template_not_read'); // a header file only for a template the sync has read
         }
         // the sender before the Contact and the thread, in the order an erasure takes them (M12-21)
         await lockSender(p.tx, channel.contactWaId);
@@ -1514,22 +1600,37 @@ export function registerConversationRoutes(
             })
           : undefined;
         if (file?.kind === 'audio' && b.text !== undefined) bad('text', 'caption_not_allowed');
-        const content: OutboundContent = file
-          ? {
-              kind: 'media',
-              media: file.kind,
-              fileKey: mediaKeyOf(file.id),
-              mimeType: file.mime,
-              ...(b.text !== undefined ? { caption: b.text } : {}),
-            }
-          : isText
-            ? { kind: 'text', body: b.text as string }
-            : {
-                kind: 'template',
-                templateName: b.template_name as string,
-                language: b.language as string,
-                bodyValues,
-              };
+        // the file must be of the kind the template's header names (the upload route holds the type lists); a document
+        // that is not a PDF is only warned about by the screen, not refused (PADR-112 point 5)
+        if (file !== undefined && isTemplate && file.kind !== headerKind) bad('attachment_id', 'header_type');
+        const content: OutboundContent =
+          plainFile && file
+            ? {
+                kind: 'media',
+                media: file.kind,
+                fileKey: mediaKeyOf(file.id),
+                mimeType: file.mime,
+                ...(b.text !== undefined ? { caption: b.text } : {}),
+              }
+            : isText
+              ? { kind: 'text', body: b.text as string }
+              : {
+                  kind: 'template',
+                  templateName: b.template_name as string,
+                  language: b.language as string,
+                  bodyValues,
+                  ...(file && headerKind
+                    ? {
+                        header: {
+                          media: headerKind,
+                          fileKey: mediaKeyOf(file.id),
+                          mimeType: file.mime,
+                          name: HEADER_FILE_NAME[file.mime] ?? 'file',
+                        },
+                      }
+                    : {}),
+                  ...(urlButtonValues.length > 0 ? { urlButtonValues } : {}),
+                };
         // the outbound message on the thread, recorded with its send attempt: the text a staff member wrote (a template
         // has no free text of ours); its provider id stays empty (the stored id can only ever be cleared, 000026).
         // The send leaves from the thread's OWN connection or not at all: a thread moved to a Location that another
@@ -1538,13 +1639,13 @@ export function registerConversationRoutes(
           ctxOf(req, p),
           cur.id,
           {
-            body: file ? (b.text !== undefined ? (b.text as string) : null) : recorded,
+            body: plainFile ? (b.text !== undefined ? (b.text as string) : null) : recorded,
             sentAt: clock.now(),
             ...(file ? { file: { id: file.id, kind: file.kind, mime: file.mime, bytes: file.bytes } } : {}),
           },
           async () => {
             const sent = await sendPath.requestSend(p.tx, {
-              category: isText || file ? 'reply' : 'transactional',
+              category: isText || plainFile ? 'reply' : 'transactional',
               locationId: cur.locationId,
               connectionId: channel.connectionId,
               ...(cur.contactId !== null && cur.identityState === 'resolved'
@@ -1611,6 +1712,17 @@ export function registerConversationRoutes(
                     header: { type: 'string' },
                     sample: { type: 'boolean' },
                     unsupported: { type: 'string' },
+                    url_buttons: {
+                      type: 'array',
+                      items: {
+                        type: 'object',
+                        properties: {
+                          index: { type: 'integer' },
+                          url: { type: 'string' },
+                          text: { type: 'string' },
+                        },
+                      },
+                    },
                   },
                 },
               },
@@ -1637,6 +1749,15 @@ export function registerConversationRoutes(
                   header: r.shape.header,
                   sample: r.shape.sample,
                   ...(r.shape.unsupported !== null ? { unsupported: r.shape.unsupported } : {}),
+                  ...(r.shape.urlButtons.length > 0
+                    ? {
+                        url_buttons: r.shape.urlButtons.map((u) => ({
+                          index: u.index,
+                          url: u.url,
+                          ...(u.text !== undefined ? { text: u.text } : {}),
+                        })),
+                      }
+                    : {}),
                 }
               : {}),
           })),

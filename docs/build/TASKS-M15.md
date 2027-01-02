@@ -1852,7 +1852,7 @@ Open follow-ups:
 - Owner (needs `tools/checks/`): add `ai.reply_log` to `NO_UPDATE` in `tools/checks/db-catalog.ts`.
 - The export does not carry the AI set-up or the "Sent by AI" marks yet (declared in `not-exported.ts` as `ai_assistant`).
   So a restore loses the "Sent by AI" marks on messages.
-- The template dialog: the shape of `buttonValues` is not confirmed; the Media and Advanced tabs are not built.
+- The template dialog: done on branch `m15-fu-templates` (2027-01-02), see "M15-TPL-SEND follow-up: the template dialog" at the end of this file.
 - UI review points L4 and L9 are not done.
 - Scratch databases `crm_rvc_*` and `crm_test_template_m15cfix` can be dropped.
 
@@ -1963,4 +1963,95 @@ Follow-ups:
   It is fixed: they need a business-wide `contacts.view`, with a test. Its three lows are fixed too: camelCase secret names
   (`appKey`, `authKey`, `pinCode`), the same value check for the UTM values in the list and "Where it came from", and every
   filter checked before the search looks for a person.
+
+## M15-TPL-SEND follow-up: the template dialog, `buttonValues`, Media and Advanced tabs (2027-01-02, branch `m15-fu-templates`)
+
+Built by Claude Code (Sonnet). `isolation-auditor` and `ui-reviewer` reviewed it; their findings are fixed (see "After the reviews" below). No migration.
+
+What was wrong: the adapter sent `buttonValues` as an object keyed `"1"`, `"2"`. That was a guess, marked as such in M6-13.
+Gallabox's own published collection ("Send WhatsApp Template": "Button Message", "Button Message with Url", "Image Message",
+"PDF Message"; https://documenter.getpostman.com/view/17087523/Tzz7QJTJ, read 2027-01-02) shows a LIST:
+`buttonValues: [{ index: 0, sub_type: "quick_reply", parameters: { type: "payload", payload } }, { index: 1, sub_type: "url",
+parameters: { type: "text", text: "<what replaces {{1}}>" } }]`, `index` counted from 0 over all the template's buttons, and a
+header file as `headerValues: { mediaUrl, mediaName }`. The adapter now sends exactly that. The pages of `docs.gallabox.com` do
+not carry the API body, only the collection does. The live Gallabox API was never called; the first live send of a booking
+reminder with buttons (the only send that uses `buttonPayloads`) should be watched once.
+
+What it does now:
+- The template sync also keeps each link button that ends in a variable (`url_buttons`: its position and address). A photo, video
+  or document header no longer makes a template "not supported"; a header variable, another kind of header, a button with
+  another kind of value (copy code, form, payment, catalogue) or a carousel still does. Rows synced before today keep saying
+  `media_header` until the next sync.
+- `POST /v1/conversations/{id}/reply` takes `attachment_id` together with a template (the header file, uploaded first through the
+  inbox's own upload route, with its type and size checks) and `button_values` (`[{ index, text }]`). A template that needs a
+  file without one is refused `attachment_id`/`required`; a file of the wrong kind, or a document that is not a PDF,
+  `header_type`; a missing link text `button_values.<index>`/`required`. The file goes out as the same one-time link as a staff
+  photo (`mediaUrl`), and the thread shows the filled body with the file.
+- The dialog has a Media tab (choose, check, preview, remove; the file is uploaded when Send is pressed) and a Link buttons tab (one
+  required text per link button, named by the button's own label, with the address as it will open). It was "Advanced" in the first
+  cut; it is renamed because only link texts belong there. A template with neither keeps the single Variables panel. A tab
+  that lacks something shows a mark and words, and Send opens it and focuses the field.
+- Left out on purpose: quick-reply payloads are never typed by staff (the booking replies read codes of ours), so the Link buttons
+  tab holds only link texts. "Pick a file" from earlier uploads is not offered: the inbox keeps no library of files.
+
+Tests: `test/booking-reply.test.ts` (the adapter's request body has the confirmed shape: quick reply, link text, header file),
+`test/inbox-media-send.test.ts` (the route: the refusals, the one-time link, the filled body on the thread),
+`apps/web/src/screens/conversation/template-fill.test.ts` (the file and link rules; passed), the browser spec in
+`apps/web/tests/inbox-notes.spec.ts` (written, runs at the milestone close). The two database tests were written but not run
+on this Mac (no test database here); GitHub's run is the gate. Static checks green: biome, typecheck, boundaries, `check:repo`,
+web tsc and build. Bundle: all chunks 758.66 of 760 kB after the review fixes (was 757.31; not raised; see below). No screenshots: no browser tool was available.
+
+API change (additive, for `oasdiff`): two optional request fields (`button_values`, and `attachment_id` now also with a template),
+one optional response field (`url_buttons`), new 400 codes. `npm run api:types` run. The oasdiff check runs on GitHub only.
+
+Follow-ups:
+- Watch the first live send of a template with buttons, a header file or a link text on Gallabox (the shape is from its
+  published collection, never tried against the live API).
+- The bundle has 1.34 kB left: the next screen must lazy-load or group pages.
+- A header of another kind (location), a header variable and the other button values are still shown as not supported.
+
+After the reviews (2027-01-02):
+- **Isolation (fixed).** Wrong-caller tests on the template-with-header path (`test/inbox-media-send.test.ts`): a colleague's upload,
+  the same person's upload from another chat, and another business's agent with this business's upload id each answer 404 and
+  send nothing; a viewer gets 403; the privacy scan finds no link text, link token, body value or phone number in the logs, the
+  audit rows, the change feed or the business events. A link ending may not hold a space, a control character or a backslash, and
+  the full address must keep the template's own origin (`button_values.<index>`/`invalid`, the text is never repeated).
+  The quick-reply codes of a booking reply now go on the template's real quick-reply positions, which the sync stores in the
+  template's record (`quickReplies`); with no such record, or fewer positions than codes, no code is sent (confirm-by-reply is
+  then off for that send, as it is for an adapter without the capability), and two values for one button position are refused.
+  Templates synced before this change have no positions until the next template sync, so their booking replies go without codes
+  until then. The decision is recorded as PADR-112 (proposed, `05f` section 62, owner list item 168), including that a document
+  that is not a PDF is warned about, not refused.
+- **Link text is percent-encoded** by the screen, because Meta's own page says so: "If your URL button parameter values contain
+  special characters, you must percent-encode them before including them in your send template message request"
+  (https://developers.facebook.com/docs/whatsapp/cloud-api/guides/send-message-templates, read 2027-01-02; the Gallabox collection
+  shows no encoding either way). The preview shows the encoded address; the server checks what it receives.
+- **UI (fixed).** Focus moves on every press of Send and a later edit cancels a pending move; the preview is inside the message
+  bubble (a dashed placeholder while no file is chosen); the file's allowed types and its refusal are tied to the Choose button
+  with `aria-describedby`, and only a refusal made while the tab is open is read out at once; an uploading state ("Uploading ...",
+  then "Sending ...", on the file's line and on the Send button); the server's refusals land on the tab they belong to (a file on
+  Media, a link text on Link buttons, with that field marked and focused; never "This template changed" for those); the
+  wrong-type words follow the header's kind; a refused replacement says the earlier file is kept; the tab strip and a minimum
+  panel height match the settings pages; the remove control is 44 px in comfortable density (also in the composer). The two
+  reworded English texts got new ids (`inbox.template.needsFileAfterSync`, `inbox.refusal.templateNotSupported`). One axe check on
+  the send step was added to `apps/web/tests/inbox-a11y.spec.ts` (not run). The locale catalogues in `src/locales` are empty
+  stubs for every screen (the open UI0-09 item), so there was nothing to extract into.
+- **Bundle.** The review fixes cost about 1.3 kB, which would have passed the limit; the people page (`team.tsx`) now joins the
+  small settings pages chunk, as other small pages did before it, and all chunks read 758.66 of 760 kB.
+- **Not code, noted.** (L1) During a rolling deploy an old worker may still take a send item that carries the new template fields
+  and ignore them; the send then goes out as a plain template. (L5) A header file is fetched by Meta or Gallabox at their own
+  time, possibly later than a chat photo; if a fetch is late, raise `media_link_minutes` or `media_link_fetches` in the ops
+  console (applied live, no code change).
+- oasdiff against `main` (colima): one ERR line, `response-optional-property-added` for `GET /v1/conversations/{id}/templates`,
+  `data/items/url_buttons`. No ignore line was added; the owner decides.
+- **GitHub run on PR #370, fixed (2027-01-02).** (1) The origin rule compared the address with a letter put in place of `{{1}}`, which
+  changed the host name itself when the variable sits right after it (`https://example.invalid{{1}}`), so a good ending such as
+  `/orders/1234` was refused. The rule now takes the origin from the part of the address before the variable; an ending with no
+  slash that would extend the host name is still refused. (2) The three new tests of `test/inbox-media-send.test.ts` had two set-up
+  faults: the simulated provider had not been told the new templates (so the send failed and nothing was recorded as sent), and
+  business B was made before an earlier test moved the clock a day on, so its session had ended (401). (3) `test/gallabox-client.test.ts`
+  now states the new truth for the template list (link buttons and quick-reply positions kept, a photo header no longer
+  unsupported) and keeps the cases that stay unsupported (two variables in one link, a location header, a copy-code button).
+  (4) `docs/api/CHANGELOG.md` names the new fields and `api/published-surface.json` is renewed. All of them ran locally against
+  the test database: 10 files, 274 tests passed.
 

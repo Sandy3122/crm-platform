@@ -28,5 +28,6 @@ export { Component as SignInPolicy } from './sign-in-policy';
 export { Component as Sources } from './sources';
 export { Component as Stages } from './stages';
 export { Component as Tags } from './tags';
+export { Component as Team } from './team';
 export { Component as Usage } from './usage';
 export { Component as Words } from './words';

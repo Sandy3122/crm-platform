@@ -479,7 +479,7 @@ export function Composer(p: ComposerProps) {
               <Button
                 size="icon"
                 variant="ghost"
-                className="ms-auto size-7"
+                className="ms-auto size-7 min-h-[var(--row-height,1.75rem)] min-w-[var(--row-height,1.75rem)]"
                 isDisabled={busy}
                 aria-label={t('inbox.attach.remove', 'Remove {name}', { name: file.name })}
                 {...NAME_ONLY}

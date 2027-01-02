@@ -901,7 +901,14 @@ describe('reply, templates and the 24-hour window', () => {
       language: 'en',
       category: 'UTILITY',
       status: 'APPROVED',
-      shape: { body, variables: ['variable_1'], header: 'none', sample: false, unsupported: null },
+      shape: {
+        body,
+        variables: ['variable_1'],
+        header: 'none',
+        sample: false,
+        unsupported: null,
+        urlButtons: [],
+      },
     } as const;
     const photo = {
       ...recall,

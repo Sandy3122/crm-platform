@@ -466,7 +466,13 @@ export function Thread({ id, name, me, onBack, customer }: ThreadProps) {
   const reply = async (
     body:
       | { text?: string; attachment_id?: string }
-      | { template_name: string; language: string; body_values: Record<string, string> },
+      | {
+          template_name: string;
+          language: string;
+          body_values: Record<string, string>;
+          attachment_id?: string;
+          button_values?: { index: number; text: string }[];
+        },
   ) => {
     if (sendLock.current) return { error: null, skipped: true } as const;
     sendLock.current = true;
