@@ -593,11 +593,38 @@ const validContent = (c: OutboundContent): boolean => {
       (c.caption === undefined || (typeof c.caption === 'string' && c.caption.length <= 1024)) &&
       !(c.media === 'audio' && c.caption !== undefined)
     );
+  // a template may carry a header file (image, video or document: by key, never a stored link) and the text of its link buttons
+  const h = c.header;
+  const headerOk =
+    h === undefined ||
+    (['image', 'video', 'document'].includes(h.media) &&
+      typeof h.fileKey === 'string' &&
+      MEDIA_FILE_KEY.test(h.fileKey) &&
+      typeof h.mimeType === 'string' &&
+      MEDIA_TYPE.test(h.mimeType) &&
+      typeof h.name === 'string' &&
+      h.name.length > 0 &&
+      h.name.length <= 100 &&
+      h.link === undefined);
+  const urlsOk =
+    c.urlButtonValues === undefined ||
+    (c.urlButtonValues.length <= 10 &&
+      c.urlButtonValues.every(
+        (u) =>
+          Number.isInteger(u.index) &&
+          u.index >= 0 &&
+          u.index < 10 &&
+          typeof u.text === 'string' &&
+          u.text.length > 0 &&
+          u.text.length <= 512,
+      ));
   return (
     typeof c.templateName === 'string' &&
     c.templateName.length > 0 &&
     typeof c.language === 'string' &&
-    c.language.length > 0
+    c.language.length > 0 &&
+    headerOk &&
+    urlsOk
   );
 };
 
@@ -1511,6 +1538,14 @@ async function runSend(deps: SendDeps, counter: Counter, ctx: WorkContext): Prom
         if (!deps.mediaLinks) return fail('media_link_unavailable');
         const link = await deps.mediaLinks.mint(tx, { fileKey: content.fileKey, mime: content.mimeType });
         content = { ...content, link };
+      } else if (content.kind === 'template' && content.header) {
+        // the same for a template's header file: the link exists for the one call only
+        if (!deps.mediaLinks) return fail('media_link_unavailable');
+        const link = await deps.mediaLinks.mint(tx, {
+          fileKey: content.header.fileKey,
+          mime: content.header.mimeType,
+        });
+        content = { ...content, header: { ...content.header, link } };
       }
       await tx.db
         .updateTable('inbound.message_attempt')
