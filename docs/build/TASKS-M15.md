@@ -1852,7 +1852,7 @@ Open follow-ups:
 - Owner (needs `tools/checks/`): add `ai.reply_log` to `NO_UPDATE` in `tools/checks/db-catalog.ts`.
 - The export does not carry the AI set-up or the "Sent by AI" marks yet (declared in `not-exported.ts` as `ai_assistant`).
   So a restore loses the "Sent by AI" marks on messages.
-- The template dialog: the shape of `buttonValues` is not confirmed; the Media and Advanced tabs are not built.
+- The template dialog: done on branch `m15-fu-templates` (2027-01-02), see "M15-TPL-SEND follow-up: the template dialog" at the end of this file.
 - UI review points L4 and L9 are not done.
 - Scratch databases `crm_rvc_*` and `crm_test_template_m15cfix` can be dropped.
 
@@ -1964,3 +1964,47 @@ Follow-ups:
   (`appKey`, `authKey`, `pinCode`), the same value check for the UTM values in the list and "Where it came from", and every
   filter checked before the search looks for a person.
 
+## M15-TPL-SEND follow-up: the template dialog, `buttonValues`, Media and Advanced tabs (2027-01-02, branch `m15-fu-templates`)
+
+Built by Claude Code (Sonnet), not reviewed yet: the reviewers (`ui-reviewer`, `isolation-auditor`) have not run. No migration.
+
+What was wrong: the adapter sent `buttonValues` as an object keyed `"1"`, `"2"`. That was a guess, marked as such in M6-13.
+Gallabox's own published collection ("Send WhatsApp Template": "Button Message", "Button Message with Url", "Image Message",
+"PDF Message"; https://documenter.getpostman.com/view/17087523/Tzz7QJTJ, read 2027-01-02) shows a LIST:
+`buttonValues: [{ index: 0, sub_type: "quick_reply", parameters: { type: "payload", payload } }, { index: 1, sub_type: "url",
+parameters: { type: "text", text: "<what replaces {{1}}>" } }]`, `index` counted from 0 over all the template's buttons, and a
+header file as `headerValues: { mediaUrl, mediaName }`. The adapter now sends exactly that. The pages of `docs.gallabox.com` do
+not carry the API body, only the collection does. The live Gallabox API was never called; the first live send of a booking
+reminder with buttons (the only send that uses `buttonPayloads`) should be watched once.
+
+What it does now:
+- The template sync also keeps each link button that ends in a variable (`url_buttons`: its position and address). A photo, video
+  or document header no longer makes a template "not supported"; a header variable, another kind of header, a button with
+  another kind of value (copy code, form, payment, catalogue) or a carousel still does. Rows synced before today keep saying
+  `media_header` until the next sync.
+- `POST /v1/conversations/{id}/reply` takes `attachment_id` together with a template (the header file, uploaded first through the
+  inbox's own upload route, with its type and size checks) and `button_values` (`[{ index, text }]`). A template that needs a
+  file without one is refused `attachment_id`/`required`; a file of the wrong kind, or a document that is not a PDF,
+  `header_type`; a missing link text `button_values.<index>`/`required`. The file goes out as the same one-time link as a staff
+  photo (`mediaUrl`), and the thread shows the filled body with the file.
+- The dialog has a Media tab (choose, check, preview, remove; the file is uploaded when Send is pressed) and an Advanced tab (one
+  required text per link button, with the address as it will be). A template with neither keeps the single Variables panel. A tab
+  that lacks something shows a mark and words, and Send opens it and focuses the field.
+- Left out on purpose: quick-reply payloads are never typed by staff (the booking replies read codes of ours), so the Advanced
+  tab holds only link texts. "Pick a file" from earlier uploads is not offered: the inbox keeps no library of files.
+
+Tests: `test/booking-reply.test.ts` (the adapter's request body has the confirmed shape: quick reply, link text, header file),
+`test/inbox-media-send.test.ts` (the route: the refusals, the one-time link, the filled body on the thread),
+`apps/web/src/screens/conversation/template-fill.test.ts` (the file and link rules; passed), the browser spec in
+`apps/web/tests/inbox-notes.spec.ts` (written, runs at the milestone close). The two database tests were written but not run
+on this Mac (no test database here); GitHub's run is the gate. Static checks green: biome, typecheck, boundaries, `check:repo`,
+web tsc and build. Bundle: all chunks 759.68 of 760 kB (was 757.31; not raised). No screenshots: no browser tool was available.
+
+API change (additive, for `oasdiff`): two optional request fields (`button_values`, and `attachment_id` now also with a template),
+one optional response field (`url_buttons`), new 400 codes. `npm run api:types` run. The oasdiff check runs on GitHub only.
+
+Follow-ups:
+- Watch the first live send of a template with buttons, a header file or a link text on Gallabox (the shape is from its
+  published collection, never tried against the live API).
+- The bundle has 0.32 kB left: the next screen must lazy-load or group pages.
+- A header of another kind (location), a header variable and the other button values are still shown as not supported.
