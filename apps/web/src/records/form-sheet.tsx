@@ -9,12 +9,12 @@
 //   click sends one request and focus never falls to the page behind. After a refusal focus goes to the first
 //   field to fix, or to the message; after Reload, to the note that says the typing is kept. After a 410 (the
 //   record is gone or was merged away) nothing can be saved: the fields are read-only and only Close is offered.
-import { RefreshCw } from 'lucide-react';
+import { RefreshCw, X } from 'lucide-react';
 import { type FormEvent, type ReactNode, Suspense, useEffect, useRef, useState } from 'react';
 import { FormActions, FormErrorSummary, FormErrorsProvider } from '@/components/patterns/form-pattern';
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
-import { SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
+import { SheetClose, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Spinner } from '@/components/ui/spinner';
 import { t } from './t';
@@ -79,7 +79,7 @@ export function FormSheet({
   fields?: number;
   /** Escape does not close it: something is on screen that cannot be shown again (a signing secret) */
   escapeDisabled?: boolean;
-  /** a sheet for reading more than a form (a log entry): full screen on a phone, 44rem wider up */
+  /** a sheet for reading more than a form (a log entry): full screen on a phone, 44rem wider up, with a close button at the top end */
   wide?: boolean;
   /** the lazy form: only mounted while the sheet is open */
   children: ReactNode;
@@ -95,10 +95,25 @@ export function FormSheet({
       wide={wide}
       className="w-full"
     >
-      <SheetHeader>
-        <SheetTitle>{title}</SheetTitle>
-        {description ? <SheetDescription>{description}</SheetDescription> : null}
-      </SheetHeader>
+      {wide ? (
+        <SheetHeader className="flex-row items-start justify-between gap-3">
+          <div className="flex min-w-0 flex-col gap-1.5">
+            <SheetTitle>{title}</SheetTitle>
+            {description ? <SheetDescription>{description}</SheetDescription> : null}
+          </div>
+          <SheetClose
+            aria-label={t('form.close', 'Close')}
+            className="-me-2 -mt-1 size-9 shrink-0 hover:bg-[var(--color-canvas)] pointer-coarse:size-11"
+          >
+            <Icon icon={X} name="X" className="size-4" />
+          </SheetClose>
+        </SheetHeader>
+      ) : (
+        <SheetHeader>
+          <SheetTitle>{title}</SheetTitle>
+          {description ? <SheetDescription>{description}</SheetDescription> : null}
+        </SheetHeader>
+      )}
       <Suspense fallback={<FormSkeleton fields={fields} />}>{open ? children : null}</Suspense>
     </SheetContent>
   );
