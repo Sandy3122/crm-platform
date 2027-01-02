@@ -27,8 +27,10 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Clock } from '../../platform/clock/index.ts';
 import type { Pipeline, PipelineContext } from '../../platform/http/auth.ts';
 import { ProblemError } from '../../platform/http/problems.ts';
+import type { RateLimiter } from '../../platform/http/rate-limit.ts';
 import {
   dismissLeadLogEntry,
+  LEAD_LOG_DAYS,
   type LeadLogActor,
   type LeadLogEntry,
   readLeadLog,
@@ -38,6 +40,7 @@ import {
 import { type Grants, messageBodiesEverywhere } from '../../platform/policy/index.ts';
 import { findCandidates, SearchQueryRejected, viewerFor } from '../../platform/search/index.ts';
 import type { WorkRegistry } from '../../platform/work/index.ts';
+import { runSearch } from '../contact/index.ts';
 import {
   bulkCandidates,
   inquirySearchEntity,
@@ -127,6 +130,33 @@ const idParams = {
 export interface LeadLogRouteDeps {
   clock: Clock;
   registry: WorkRegistry;
+  /** M15-L6: the server's one rate limiter: the search spends from the search bucket and takes a concurrent-search slot */
+  limiter?: RateLimiter | undefined;
+}
+
+const DAY = 86_400_000;
+const badField = (field: string, code = 'invalid'): never => {
+  throw new ProblemError('bad_request', { errors: [{ field, code }] });
+};
+
+/**
+ * The period a search reads, checked BEFORE any person is looked up (M1 of the M15-L6 isolation audit): the same rules as the
+ * list (at most 90 days), and never further back than 90 days from now. A cursor carries its own period: then the last 90 days.
+ */
+function searchSince(
+  q: { from?: string | undefined; to?: string | undefined; cursor?: string | undefined },
+  now: Date,
+): Date {
+  const floor = new Date(now.getTime() - LEAD_LOG_DAYS * DAY);
+  if (q.cursor !== undefined) return floor;
+  const to = q.to !== undefined ? new Date(q.to) : now;
+  if (Number.isNaN(to.getTime())) badField('to');
+  const from = q.from !== undefined ? new Date(q.from) : new Date(to.getTime() - LEAD_LOG_DAYS * DAY);
+  if (Number.isNaN(from.getTime())) badField('from');
+  if (from.getTime() > to.getTime()) badField('from', 'after_to');
+  if (to.getTime() - from.getTime() > LEAD_LOG_DAYS * DAY) badField('from', 'too_long');
+  // a lead made a day before the period may still have its entry in it
+  return new Date(Math.max(floor.getTime(), from.getTime() - DAY));
 }
 
 type Query = {
@@ -308,8 +338,7 @@ export function registerLeadLogRoutes(
       const t = text.trim();
       if (t.length < 2 || t.length > 100)
         throw new ProblemError('bad_request', { errors: [{ field: 'q', code: 'invalid' }] });
-      const from = q.from !== undefined ? new Date(q.from) : new Date(now.getTime() - 90 * 86_400_000);
-      const since = Number.isNaN(from.getTime()) ? now : new Date(from.getTime() - 86_400_000);
+      const since = searchSince(q, now);
       search = { text: t, leadIds: await leadsFound(p, grants, t, since) };
     }
     const result = await readLeadLog(
@@ -367,7 +396,8 @@ export function registerLeadLogRoutes(
     },
     async (req, reply) => {
       const { q, limit, ...rest } = req.body;
-      const body = await pipeline.run(req, (p) =>
+      // runSearch spends from the search bucket and takes one of the business's concurrent-search slots, like every search
+      const body = await runSearch(pipeline, deps.limiter, req, (p) =>
         page(p, { ...rest, ...(limit !== undefined ? { limit: String(limit) } : {}) }, q),
       );
       return reply.header('cache-control', 'no-store').send(body);
@@ -384,6 +414,7 @@ export function registerLeadLogRoutes(
         const d =
           (await readLeadLogEntry(p.tx, req.params.id.toLowerCase(), clock.now(), {
             messageBodies: messageBodiesEverywhere(grants),
+            contacts: grants.hasAny('contacts.view'),
           })) ?? notFound();
         const visible = await visibleLeads(p, grants, [d.entry]);
         const manage = await p.access.can(MANAGE);

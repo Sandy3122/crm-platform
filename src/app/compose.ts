@@ -902,7 +902,7 @@ export function composeApi(deps: {
   // field map, and the webhook leads that could not be made ("Try again", "Dismiss")
   registerLeadSourceRoutes(server.app, server.pipeline, { db, log, clock, registry, secrets: deps.secrets });
   // M15-L3/L4 (PADR-106): the lead log, its detail, send again and dismiss
-  registerLeadLogRoutes(server.app, server.pipeline, { clock, registry });
+  registerLeadLogRoutes(server.app, server.pipeline, { clock, registry, limiter: server.limiter });
   // Meta lead ads Pages (M5-04): connect, pause, resume, reconnect, remove as asynchronous requests; the Page token only
   // in the secret store
   registerMetaPageRoutes(server.app, server.pipeline, {
