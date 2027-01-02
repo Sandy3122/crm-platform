@@ -449,7 +449,7 @@ export function restoreWorlds(
       const note = uuidv7();
       await q(
         `insert into conversation.note (tenant_id, id, conversation_id, author_membership_id, body, created_at) values ($1, $2, $3, $4, $5, $6)`,
-        [note, s.conversationId, s.membershipId, `synthetic note ${n} ${s.tag}`, at],
+        [note, s.conversationId, s.membershipId, `synthetic inbox remark ${n} ${s.tag}`, at],
       );
       await q(
         `insert into conversation.note_mention (tenant_id, note_id, membership_id, conversation_id, created_at) values ($1, $2, $3, $4, $5)`,
