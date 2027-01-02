@@ -46,13 +46,15 @@ import {
   firstNameOf,
   type HeaderKind,
   headerFileProblem,
+  headerFileWarns,
   headerKindOf,
+  LINK_ENDING_MAX,
+  linkEnding,
   matchesSearch,
-  missingLinks,
   missingValues,
   prefill,
 } from './template-fill';
-import MediaTab, { HeaderPreview } from './template-media-tab';
+import MediaTab, { HeaderPreview, wrongTypeWords } from './template-media-tab';
 import { fileWords, languageName, refusalWords, templateTitle } from './words';
 
 type Body = {
@@ -84,7 +86,10 @@ function blockedWords(r: Template, optedOut: boolean): string | null {
   if (r.category === 'marketing' && optedOut)
     return t('inbox.template.blocked', 'Not available: opted out of marketing');
   if (r.unsupported === 'media_header')
-    return t('inbox.template.needsFile', 'Needs a header file: available after the next template sync');
+    return t(
+      'inbox.template.needsFileAfterSync',
+      'Needs a header file: available after the next template sync',
+    );
   if (r.unsupported) return t('inbox.template.unsupported', 'Needs values this screen cannot fill yet');
   return null;
 }
@@ -283,7 +288,16 @@ function ListStep({
   );
 }
 
-type TabKey = 'body' | 'media' | 'advanced';
+type TabKey = 'body' | 'media' | 'links';
+
+const linkInvalidWords = () =>
+  t('inbox.template.link.invalid', 'This text cannot be used in this address. Change it.');
+
+const changedWords = () =>
+  t(
+    'inbox.template.changed',
+    'This template changed on WhatsApp. Close this window, open the templates again and fill in every variable.',
+  );
 
 function SendStep({
   template,
@@ -320,79 +334,126 @@ function SendStep({
   const [message, setMessage] = useState<string | null>(null);
   const [tab, setTab] = useState<TabKey>('body');
   const [file, setFile] = useState<File | null>(null);
-  const [fileProblem, setFileProblem] = useState<string | null>(null);
+  const [fileProblem, setFileProblem] = useState<{ text: string; live: boolean } | null>(null);
   const [links, setLinks] = useState<Record<number, string>>({});
-  const [linksTouched, setLinksTouched] = useState<ReadonlySet<number>>(new Set());
+  // what the server refused about a link button's text, by button (cleared when that text changes)
+  const [linkRefused, setLinkRefused] = useState<Record<number, string>>({});
+  const [phase, setPhase] = useState<'idle' | 'uploading' | 'sending'>('idle');
+  const [focusTick, setFocusTick] = useState(0);
   const inputs = useRef(new Map<string, HTMLInputElement>());
   const linkInputs = useRef(new Map<number, HTMLInputElement>());
   const chooseRef = useRef<HTMLButtonElement>(null);
   // the upload is kept for the file it was made for, so a refused send that is sent again uploads nothing twice
   const uploaded = useRef<{ file: File; id: string } | null>(null);
-  // set when Send moves to another tab: the first thing to fix takes the focus once that tab has drawn
+  // set when Send moves to another tab: the first thing to fix takes the focus once that tab has drawn. `focusTick` makes every
+  // press a real change, so the effect runs each time; any edit cancels a focus that has not happened yet.
   const focusAfter = useRef<(() => void) | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the tick and the tab are the triggers; the move itself is a ref
   useEffect(() => {
     const go = focusAfter.current;
     focusAfter.current = null;
     go?.();
-  });
+  }, [focusTick, tab]);
+  const moveFocus = (to: TabKey, focus: () => void) => {
+    setTab(to);
+    focusAfter.current = focus;
+    setFocusTick((n) => n + 1);
+  };
   const fields = contactFields(contact, locationName);
   const missing = missingValues(variables, values);
-  const missingLink = missingLinks(linkButtons, links);
-  const set = (v: string, value: string) => setValues((cur) => ({ ...cur, [v]: value }));
+  const linkText = (index: number) => (links[index] ?? '').trim();
+  // a link button is wrong when its text is empty or, encoded, longer than the API takes
+  const linkWrong = (index: number) =>
+    linkText(index) === '' || linkEnding(linkText(index)).length > LINK_ENDING_MAX;
+  const badLinks = linkButtons.filter((b) => linkWrong(b.index));
+  /** the words for each link button that needs attention now: a refusal of the server, or one found after Send was pressed */
+  const linkProblems = new Map<number, string>();
+  for (const b of linkButtons) {
+    const words =
+      linkRefused[b.index] ??
+      (tried && linkWrong(b.index)
+        ? linkText(b.index) === ''
+          ? t('inbox.template.link.required', 'Enter the text that ends the address.')
+          : linkInvalidWords()
+        : undefined);
+    if (words !== undefined) linkProblems.set(b.index, words);
+  }
+  const set = (v: string, value: string) => {
+    focusAfter.current = null;
+    setValues((cur) => ({ ...cur, [v]: value }));
+  };
   const tabs: TabKey[] = [
     'body',
     ...(headerKind ? (['media'] as const) : []),
-    ...(linkButtons.length > 0 ? (['advanced'] as const) : []),
+    ...(linkButtons.length > 0 ? (['links'] as const) : []),
   ];
   const needsAttention: Record<TabKey, boolean> = {
     body: tried && missing.length > 0,
     media: headerKind !== null && (fileProblem !== null || (tried && file === null)),
-    advanced: tried && missingLink.length > 0,
+    links: linkProblems.size > 0,
   };
   const locale = i18n.locale || undefined;
+  const warning =
+    headerKind !== null && file !== null && headerFileWarns(headerKind, file)
+      ? t('inbox.template.media.notPdf', 'A PDF is safest. WhatsApp may refuse another type.')
+      : null;
+  const requiredFile = t('inbox.template.media.required', 'Choose the file for the header.');
 
   const chooseFile = (chosen: File | null) => {
+    focusAfter.current = null;
     setMessage(null);
-    uploaded.current = null;
     if (chosen === null || headerKind === null) {
+      uploaded.current = null;
       setFile(null);
       setFileProblem(null);
       return;
     }
     const problem = headerFileProblem(headerKind, chosen);
     if (problem) {
-      setFileProblem(
-        problem === 'wrong_type'
-          ? t(
-              'inbox.template.media.wrongType',
-              'This file does not fit the header. Choose a photo (JPEG, PNG), a video (MP4, 3GPP) or a PDF, as the template asks.',
-            )
-          : fileWords(problem),
-      );
+      // a refused replacement leaves the file that was chosen before where it was, and says so
+      const reason = problem === 'wrong_type' ? wrongTypeWords(headerKind) : fileWords(problem);
+      setFileProblem({
+        text: file
+          ? `${reason} ${t('inbox.template.media.kept', '{name} is kept.', { name: file.name })}`
+          : reason,
+        live: true,
+      });
       return;
     }
+    uploaded.current = null;
     setFile(chosen);
     setFileProblem(null);
+  };
+
+  /** A refusal the server made about the header file, on the Media tab, in the words of its code. */
+  const refuseFile = (code: string, error: unknown) => {
+    const text =
+      code === 'header_type' && headerKind !== null
+        ? wrongTypeWords(headerKind)
+        : code === 'required'
+          ? requiredFile
+          : code === 'not_needed'
+            ? changedWords()
+            : refusalWords(error, { detached });
+    setFileProblem({ text, live: false });
+    moveFocus('media', () => chooseRef.current?.focus());
   };
 
   const submit = async () => {
     if (pending) return;
     setMessage(null);
     // refused here, before any request: the first thing still to fix takes the focus, on its own tab
-    const problem: { tab: TabKey; focus: () => void } | null =
-      missing.length > 0
-        ? { tab: 'body', focus: () => inputs.current.get(missing[0] as string)?.focus() }
-        : headerKind !== null && file === null
-          ? { tab: 'media', focus: () => chooseRef.current?.focus() }
-          : missingLink.length > 0
-            ? { tab: 'advanced', focus: () => linkInputs.current.get(missingLink[0] as number)?.focus() }
-            : null;
-    if (problem) {
+    const firstLink = badLinks[0];
+    if (missing.length > 0 || (headerKind !== null && file === null) || firstLink !== undefined) {
       setTried(true);
-      if (headerKind !== null && file === null && fileProblem === null)
-        setFileProblem(t('inbox.template.media.required', 'Choose the file for the header.'));
-      setTab(problem.tab);
-      focusAfter.current = problem.focus;
+      if (missing.length > 0) {
+        moveFocus('body', () => inputs.current.get(missing[0] as string)?.focus());
+      } else if (headerKind !== null && file === null) {
+        if (fileProblem === null) setFileProblem({ text: requiredFile, live: false });
+        moveFocus('media', () => chooseRef.current?.focus());
+      } else if (firstLink !== undefined) {
+        moveFocus('links', () => linkInputs.current.get(firstLink.index)?.focus());
+      }
       return;
     }
     setPending(true);
@@ -401,10 +462,12 @@ function SendStep({
       if (headerKind !== null && file !== null) {
         let up = uploaded.current;
         if (!up || up.file !== file) {
+          setPhase('uploading');
           const r = await uploadAttachment(conversationId, file);
           if (!r.response.ok) {
-            setTab('media');
-            setFileProblem(refusalWords(await apiErrorFrom(r.response, r.error), { detached }));
+            const error = await apiErrorFrom(r.response, r.error);
+            setFileProblem({ text: refusalWords(error, { detached }), live: false });
+            moveFocus('media', () => chooseRef.current?.focus());
             return;
           }
           up = { file, id: (r.data as { id: string }).id };
@@ -412,6 +475,7 @@ function SendStep({
         }
         attachmentId = up.id;
       }
+      setPhase('sending');
       const out = await send({
         template_name: template.name,
         language: template.language,
@@ -421,27 +485,34 @@ function SendStep({
           ? {
               button_values: linkButtons.map((b) => ({
                 index: b.index,
-                text: (links[b.index] ?? '').trim(),
+                text: linkEnding(linkText(b.index)),
               })),
             }
           : {}),
       });
       if (out.skipped) return;
       if (out.error) {
-        const serverMissing =
-          out.error instanceof ApiError &&
-          out.error.fieldErrors.some(
-            (f) =>
-              (f.field.startsWith('body_values.') || f.field.startsWith('button_values.')) &&
-              f.code === 'required',
-          );
+        const fieldErrors = out.error instanceof ApiError ? out.error.fieldErrors : [];
+        const forFile = fieldErrors.find((f) => f.field === 'attachment_id');
+        const forLinks = fieldErrors.filter((f) => /^button_values\.\d+$/.test(f.field));
+        if (forFile) return refuseFile(forFile.code, out.error);
+        const firstRefused = forLinks[0];
+        if (firstRefused) {
+          // on the link tab, the field marked and focused; never the "template changed" words
+          const refused: Record<number, string> = {};
+          for (const f of forLinks)
+            refused[Number(f.field.split('.')[1])] =
+              f.code === 'invalid'
+                ? linkInvalidWords()
+                : t('inbox.template.link.required', 'Enter the text that ends the address.');
+          setLinkRefused(refused);
+          moveFocus('links', () => linkInputs.current.get(Number(firstRefused.field.split('.')[1]))?.focus());
+          return;
+        }
         // the server knows variables this screen did not (the template changed since the list was read)
         setMessage(
-          serverMissing
-            ? t(
-                'inbox.template.changed',
-                'This template changed on WhatsApp. Close this window, open the templates again and fill in every variable.',
-              )
+          fieldErrors.some((f) => f.field.startsWith('body_values.') && f.code === 'required')
+            ? changedWords()
             : refusalWords(out.error, { detached }),
         );
         return;
@@ -449,15 +520,13 @@ function SendStep({
       toast(t('inbox.template.queued', 'Template queued to send'));
       onClose();
     } finally {
+      setPhase('idle');
       setPending(false);
     }
   };
 
   const bodyPanel = (
     <div className="flex flex-col gap-4">
-      <h3 className="text-[length:var(--text-sm)] font-semibold">
-        {t('inbox.template.variables', 'Variables')}
-      </h3>
       {variables.length === 0 ? (
         <p className={muted}>
           {template.body !== undefined
@@ -532,21 +601,36 @@ function SendStep({
         kind={headerKind}
         file={file}
         problem={fileProblem}
+        warning={warning}
+        status={
+          phase === 'uploading' && file
+            ? t('inbox.template.media.uploading', 'Uploading {name}…', { name: file.name })
+            : phase === 'sending'
+              ? t('inbox.template.sending', 'Sending…')
+              : null
+        }
         disabled={pending}
         locale={locale}
         onFile={chooseFile}
         chooseRef={chooseRef}
       />
     ) : null;
-  const advancedPanel =
+  const linksPanel =
     linkButtons.length > 0 ? (
       <AdvancedTab
         buttons={linkButtons}
         values={links}
-        invalid={new Set(missingLink.filter((i) => tried || linksTouched.has(i)))}
+        problems={linkProblems}
         disabled={pending}
-        onChange={(index, text) => setLinks((cur) => ({ ...cur, [index]: text }))}
-        onBlur={(index) => setLinksTouched((cur) => new Set(cur).add(index))}
+        onChange={(index, text) => {
+          focusAfter.current = null;
+          setLinkRefused((cur) => {
+            if (cur[index] === undefined) return cur;
+            const { [index]: _gone, ...rest } = cur;
+            return rest;
+          });
+          setLinks((cur) => ({ ...cur, [index]: text }));
+        }}
         inputRef={(index) => (el) => {
           if (el) linkInputs.current.set(index, el);
           else linkInputs.current.delete(index);
@@ -556,13 +640,20 @@ function SendStep({
   const tabName: Record<TabKey, string> = {
     body: t('inbox.template.tab.body', 'Body'),
     media: t('inbox.template.tab.media', 'Media'),
-    advanced: t('inbox.template.tab.advanced', 'Advanced'),
+    links: t('inbox.template.tab.links', 'Link buttons'),
   };
   const panels: Record<TabKey, React.ReactNode> = {
     body: bodyPanel,
     media: mediaPanel,
-    advanced: advancedPanel,
+    links: linksPanel,
   };
+  const heading = 'text-[length:var(--text-sm)] font-semibold';
+  const sendLabel =
+    phase === 'uploading'
+      ? t('inbox.template.uploading', 'Uploading…')
+      : pending
+        ? t('inbox.template.sending', 'Sending…')
+        : t('inbox.template.send', 'Send');
 
   return (
     <>
@@ -587,19 +678,21 @@ function SendStep({
             <Badge variant="success">{t('inbox.template.active', 'Active')}</Badge>
             <span className={muted}>{badgeOf(template)}</span>
           </p>
-          <div className="flex flex-col gap-2 rounded-[var(--radius-panel)] bg-[var(--color-canvas)] p-4">
-            {headerKind !== null ? <HeaderPreview kind={headerKind} file={file} /> : null}
-            <p
-              dir="auto"
-              className="max-w-[90%] whitespace-pre-wrap break-words rounded-[var(--radius-panel)] border border-[color-mix(in_srgb,var(--color-success)_30%,var(--color-line))] bg-[color-mix(in_srgb,var(--color-success)_10%,var(--color-surface))] px-3 py-2 text-[length:var(--text-base)] text-[color:var(--color-ink)]"
-            >
-              {template.body !== undefined
-                ? fillBody(body, values)
-                : t(
-                    'inbox.template.notRead',
-                    'The text of this template has not been read from WhatsApp yet.',
-                  )}
-            </p>
+          <div className="rounded-[var(--radius-panel)] bg-[var(--color-canvas)] p-4">
+            <div className="max-w-[90%] overflow-hidden rounded-[var(--radius-panel)] border border-[color-mix(in_srgb,var(--color-success)_30%,var(--color-line))] bg-[color-mix(in_srgb,var(--color-success)_10%,var(--color-surface))]">
+              {headerKind !== null ? <HeaderPreview kind={headerKind} file={file} /> : null}
+              <p
+                dir="auto"
+                className="whitespace-pre-wrap break-words px-3 py-2 text-[length:var(--text-base)] text-[color:var(--color-ink)]"
+              >
+                {template.body !== undefined
+                  ? fillBody(body, values)
+                  : t(
+                      'inbox.template.notRead',
+                      'The text of this template has not been read from WhatsApp yet.',
+                    )}
+              </p>
+            </div>
           </div>
         </section>
         <section
@@ -608,12 +701,18 @@ function SendStep({
         >
           <FormErrorSummary message={message} />
           {tabs.length === 1 ? (
-            bodyPanel
+            <>
+              <h3 className={heading}>{t('inbox.template.variables', 'Variables')}</h3>
+              {bodyPanel}
+            </>
           ) : (
             <Tabs selectedKey={tab} onSelectionChange={(key) => setTab(key as TabKey)} isDisabled={pending}>
-              <TabList aria-label={t('inbox.template.details', 'Template details')}>
+              <TabList
+                aria-label={t('inbox.template.details', 'Template details')}
+                className="w-fit max-w-full overflow-x-auto"
+              >
                 {tabs.map((k) => (
-                  <Tab key={k} id={k} className="flex items-center gap-1.5">
+                  <Tab key={k} id={k} className="flex items-center gap-1.5 whitespace-nowrap">
                     {tabName[k]}
                     {needsAttention[k] ? (
                       <>
@@ -631,7 +730,8 @@ function SendStep({
                 ))}
               </TabList>
               {tabs.map((k) => (
-                <TabPanel key={k} id={k}>
+                <TabPanel key={k} id={k} className="flex flex-col gap-4 pt-4 [min-block-size:16rem]">
+                  <h3 className={heading}>{tabName[k]}</h3>
                   {panels[k]}
                 </TabPanel>
               ))}
@@ -645,7 +745,7 @@ function SendStep({
         </Button>
         <Button isDisabled={pending} onPress={() => void submit()}>
           {pending ? <Spinner decorative size="sm" tone="current" /> : null}
-          {t('inbox.template.send', 'Send')}
+          {sendLabel}
         </Button>
       </DialogFooter>
     </>
