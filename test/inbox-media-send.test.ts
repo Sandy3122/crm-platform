@@ -34,6 +34,7 @@ import { connectRoute, createWhatsAppConnection, storeInboxEntry } from '../src/
 import { enqueueInboxProcessing, inboundProcessKind } from '../src/platform/inbound/process.ts';
 import { createLogger, MetricsRegistry } from '../src/platform/log/index.ts';
 import {
+  applyTemplates,
   createSimulatedChannel,
   mediaLinkKey,
   mintMediaLink,
@@ -535,5 +536,83 @@ describe('a staff photo or file, through the one send path and the one-time link
     await drain(bulkPool);
     expect(await row()).toBe(0);
     expect(await fileThere()).toBe(false);
+  });
+});
+
+describe('M15-TPL-SEND follow-up: a template with an image header and a link button', () => {
+  it('needs the header file of the right kind and the link text; what goes out is the file by its one-time link and the text, and the thread shows the filled body', async () => {
+    const w = await world('Media template');
+    const body = 'Hi {{variable_1}}, your card is attached.';
+    const card = {
+      providerTemplateId: 'tp_card',
+      name: 'visit_card',
+      language: 'en',
+      category: 'UTILITY',
+      status: 'APPROVED',
+      shape: {
+        body,
+        variables: ['variable_1'],
+        header: 'image',
+        sample: false,
+        unsupported: null,
+        urlButtons: [{ index: 1, url: 'https://example.invalid/visit/{{1}}' }],
+      },
+    } as const;
+    const noTasks = {
+      clock,
+      affectedBookings: async () => [],
+      tasks: { deadlineTasks: async () => undefined },
+    } as unknown as Parameters<typeof applyTemplates>[0];
+    await t.db.withTenant(w.tenantId, (tx) => applyTemplates(noTasks, tx, w.connId, [card]));
+    const th = await thread(w);
+    const tpl = {
+      template_name: 'visit_card',
+      language: 'en',
+      body_values: { variable_1: 'Asha' },
+      button_values: [{ index: 1, text: 'abc-123' }],
+    };
+    const listed = await json(
+      await fetch(`${api.base}/v1/conversations/${th.id}/templates`, withSession(w.agent.cookie)),
+    );
+    expect(listed.json.data[0]).toMatchObject({
+      header: 'image',
+      url_buttons: [{ index: 1, url: 'https://example.invalid/visit/{{1}}' }],
+    });
+
+    // no file, a file of another kind, and no link text: each refused, nothing queued
+    const none = await reply(w.agent, th.id, tpl);
+    expect(none.status).toBe(400);
+    expect(none.json.errors).toEqual([{ field: 'attachment_id', code: 'required' }]);
+    const pdf = await upload(w.agent, th.id, PDF, 'application/pdf');
+    expect((await reply(w.agent, th.id, { ...tpl, attachment_id: pdf.json.id })).json.errors).toEqual([
+      { field: 'attachment_id', code: 'header_type' },
+    ]);
+    const png = await upload(w.agent, th.id, PNG, 'image/png');
+    const noText = await reply(w.agent, th.id, { ...tpl, button_values: [], attachment_id: png.json.id });
+    expect(noText.json.errors).toEqual([{ field: 'button_values.1', code: 'required' }]);
+    expect((await reply(w.agent, th.id, { ...tpl, attachment_id: png.json.id, text: 'no' })).status).toBe(
+      400,
+    );
+    await drain(sendPool);
+    expect(w.sim.controls.messages).toHaveLength(0);
+
+    const sent = await reply(w.agent, th.id, { ...tpl, attachment_id: png.json.id });
+    expect(sent.status).toBe(202);
+    await drain(sendPool);
+    const content = w.sim.controls.messages.at(-1)?.request.content;
+    expect(content).toMatchObject({
+      kind: 'template',
+      templateName: 'visit_card',
+      bodyValues: { variable_1: 'Asha' },
+      urlButtonValues: [{ index: 1, text: 'abc-123' }],
+      header: { media: 'image', mimeType: 'image/png', name: 'image.png' },
+    });
+    const link = content?.kind === 'template' ? content.header?.link : undefined;
+    expect(link?.startsWith(`${PUBLIC}/v1/media-links/`)).toBe(true);
+    expect((await fetchLink(link as string)).bytes.equals(PNG)).toBe(true); // the provider fetches the file once
+    const msgs = await json(
+      await fetch(`${api.base}/v1/conversations/${th.id}/messages?order=newest`, withSession(w.agent.cookie)),
+    );
+    expect(msgs.json.data[0].body).toBe('Hi Asha, your card is attached.');
   });
 });
