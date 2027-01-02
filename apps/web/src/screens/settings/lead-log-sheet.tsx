@@ -40,6 +40,7 @@ import {
   nextTryWords,
   openLeadWords,
   payloadStateWords,
+  placedReasonWords,
   placedWords,
   reasonWords,
   refusalWords,
@@ -107,6 +108,7 @@ function Actions({ d, onClose }: { d: LeadLogDetail; onClose: () => void }) {
         {row.can_send_again ? (
           <Button
             variant="outline"
+            className="pointer-coarse:h-11"
             isPending={again.pending}
             isDisabled={busy && !again.pending}
             onPress={() =>
@@ -122,7 +124,12 @@ function Actions({ d, onClose }: { d: LeadLogDetail; onClose: () => void }) {
           </Button>
         ) : null}
         {row.can_dismiss ? (
-          <Button variant="ghost" isDisabled={busy} onPress={() => setAsking(true)}>
+          <Button
+            variant="ghost"
+            className="pointer-coarse:h-11"
+            isDisabled={busy}
+            onPress={() => setAsking(true)}
+          >
             <Icon icon={Trash2} name="Trash2" className="size-4" />
             {t('leadLog.sheet.dismiss', 'Dismiss')}
           </Button>
@@ -131,7 +138,7 @@ function Actions({ d, onClose }: { d: LeadLogDetail; onClose: () => void }) {
           <Link
             to={`${INCOMING_PATH}?${SOURCE_PARAM}=${row.source.id}`}
             onClick={onClose}
-            className={textLink}
+            className={`${textLink} inline-flex items-center pointer-coarse:min-h-11`}
           >
             {t('leadLog.sheet.fixMap', 'Fix the map')}
           </Link>
@@ -177,7 +184,7 @@ function Actions({ d, onClose }: { d: LeadLogDetail; onClose: () => void }) {
 
 const CARD_BOX =
   'rounded-[var(--radius-panel)] border border-[var(--color-line)] bg-[var(--color-surface)] p-4';
-const TONE_BADGE = { good: 'success', bad: 'danger', neutral: 'secondary' } as const;
+const TONE_BADGE = { good: 'success', bad: 'danger', retry: 'warning', neutral: 'secondary' } as const;
 
 /** What arrived, pretty-printed, scrolling inside its own box (never widening the page). */
 function Message({ d }: { d: LeadLogDetail }) {
@@ -191,7 +198,7 @@ function Message({ d }: { d: LeadLogDetail }) {
             // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region must be keyboard-focusable (WCAG 2.1.1)
             tabIndex={0}
             aria-label={t('leadLog.sheet.payload', 'What arrived, as it was received')}
-            className="max-h-[28rem] overflow-auto rounded-[var(--radius-control)] bg-[var(--color-canvas)] outline-none focus-visible:outline-2 focus-visible:outline-[color:var(--color-focus)]"
+            className="max-h-[28rem] overflow-auto rounded-[var(--radius-panel)] bg-[var(--color-canvas)] outline-none focus-visible:outline-2 focus-visible:outline-[color:var(--color-focus)]"
           >
             <pre
               dir="ltr"
@@ -247,7 +254,7 @@ function Timeline({ d }: { d: LeadLogDetail }) {
                 {s.job_id ? (
                   <code
                     dir="ltr"
-                    className="break-all text-start font-mono text-[length:var(--text-xs)] text-[var(--color-muted)]"
+                    className="break-all text-start font-mono rtl:text-end text-[length:var(--text-xs)] text-[var(--color-muted)]"
                   >
                     {jobWords(s.job_id, s.tries ?? null)}
                   </code>
@@ -290,7 +297,7 @@ function Body({ d, onClose }: { d: LeadLogDetail; onClose: () => void }) {
   const known = [...utm, ...ads, ...pages].some(([, v]) => v) || a.click_ids.length > 0;
 
   return (
-    <div className="flex min-w-0 flex-1 flex-col gap-6 p-6" data-log-detail>
+    <div className="flex min-w-0 flex-col gap-6 p-6 pb-10" data-log-detail>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <SourceCell source={row.source} />
         <ResultBadge result={row.result} http={row.summary?.http_status ?? null} />
@@ -310,7 +317,11 @@ function Body({ d, onClose }: { d: LeadLogDetail; onClose: () => void }) {
         <div className="flex flex-wrap items-center gap-2 pt-1">
           {customer ? <Badge variant="secondary">{customer}</Badge> : null}
           {row.lead_id ? (
-            <Link to={recordPath('inquiry', row.lead_id)} onClick={onClose} className={`${textLink} w-fit`}>
+            <Link
+              to={recordPath('inquiry', row.lead_id)}
+              onClick={onClose}
+              className={`${textLink} inline-flex w-fit items-center pointer-coarse:min-h-11`}
+            >
               {openLeadWords()}
             </Link>
           ) : null}
@@ -344,12 +355,16 @@ function Body({ d, onClose }: { d: LeadLogDetail; onClose: () => void }) {
             {d.fields.map((f, i) => (
               // biome-ignore lint/suspicious/noArrayIndexKey: the same name can arrive twice
               <li key={`${f.name}-${i}`} className={ROW}>
-                <code dir="ltr" className="break-all text-start font-mono text-[length:var(--text-sm)]">
+                <code
+                  dir="ltr"
+                  className="break-all text-start font-mono rtl:text-end text-[length:var(--text-sm)]"
+                >
                   {f.name}
                 </code>
                 <span className="text-[length:var(--text-sm)] text-[var(--color-ink)]">
-                  {placedWords(f.placed_as)}
-                  {f.reason ? ` · ${reasonWords(f.reason)}` : ''}
+                  {f.reason
+                    ? placedReasonWords(placedWords(f.placed_as), reasonWords(f.reason))
+                    : placedWords(f.placed_as)}
                 </span>
                 {d.values_shown && f.value ? (
                   <span className="break-words text-[length:var(--text-sm)]" data-field-value>

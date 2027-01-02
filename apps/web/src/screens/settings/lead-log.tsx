@@ -70,6 +70,7 @@ import {
   payloadStart,
   resultName,
   searchHelpWords,
+  searchShortWords,
   showingWords,
   sourceKindName,
   summaryWords,
@@ -107,16 +108,17 @@ function Row({ r, onSee }: { r: LeadLogRow; onSee: (id: string) => void }) {
         <ResultBadge short result={r.result} http={r.summary?.http_status ?? null} />
       </TableCell>
       <TableCell className={cn('w-full max-w-0 @max-3xl:max-w-none', CARD.cell, '@max-3xl:col-span-2')}>
-        <p className="line-clamp-2 text-[var(--color-ink)]" data-log-summary>
+        <p className="line-clamp-2 text-[var(--color-ink)] @3xl:line-clamp-1" data-log-summary>
           {summaryWords(r)}
         </p>
         {start ? (
           <p
+            dir="ltr"
             title={start}
-            className="truncate font-mono text-[length:var(--text-xs)] text-[var(--color-muted)]"
+            className="truncate font-mono text-[length:var(--text-xs)] text-[var(--color-muted)] rtl:text-end"
             data-log-start
           >
-            <bdi dir="ltr">{start}</bdi>
+            {start}
           </p>
         ) : null}
         {from ? (
@@ -131,7 +133,11 @@ function Row({ r, onSee }: { r: LeadLogRow; onSee: (id: string) => void }) {
       <TableCell className={cn('whitespace-nowrap', CARD.cell, '@max-3xl:col-span-2')}>
         <div className="flex items-center justify-end gap-2 @max-3xl:flex-row-reverse @max-3xl:justify-between">
           {r.lead_id ? (
-            <Link to={recordPath('inquiry', r.lead_id)} className={textLink} data-lead-link>
+            <Link
+              to={recordPath('inquiry', r.lead_id)}
+              className={cn(textLink, 'inline-flex items-center @max-3xl:min-h-11 pointer-coarse:min-h-11')}
+              data-lead-link
+            >
               {openLeadWords()}
             </Link>
           ) : null}
@@ -229,6 +235,8 @@ export function Component() {
   const [searching, setSearching] = useState<{ q: string; run: number } | null>(null);
   const [pageIndex, setPageIndex] = useState(0);
   const [filtersOpen, setFiltersOpen] = useState(false);
+  /** a search of one sign was asked for: it searches nothing, and says so */
+  const [tooShort, setTooShort] = useState(false);
   const searchId = useId();
   const filtersId = useId();
   const helpId = useId();
@@ -253,12 +261,17 @@ export function Component() {
   const submit = (e: FormEvent) => {
     e.preventDefault();
     const q = searchText(typed);
+    setTooShort(q === null && typed.trim().length > 0 && typed.trim().length < 2);
+    if (q === null && typed.trim().length > 0 && typed.trim().length < 2) return;
     setSearching(q ? { q, run: (searching?.run ?? 0) + 1 } : null);
   };
   const clearSearch = () => {
     setTyped('');
+    setTooShort(false);
     setSearching(null);
   };
+  // refused (403) or failed: only that state shows under the page title, nothing to search, filter or read again
+  const blocked = list.status === 'error';
   const canNext = pageIndex + 1 < pages.length || list.hasNextPage;
   const next = async () => {
     if (pageIndex + 1 >= pages.length) {
@@ -278,77 +291,98 @@ export function Component() {
       )}
     >
       <div className="@container flex min-w-0 flex-col gap-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="min-w-0">
-            <h2 className="text-[length:var(--text-lg)] font-semibold text-[var(--color-ink)]" data-log-total>
-              {total === null ? label : totalWords(total)}
-            </h2>
-            <p className={QUIET}>{keptWords()}</p>
-          </div>
-          <div className="flex flex-wrap items-center gap-3">
-            {list.dataUpdatedAt > 0 ? <DataAsOf value={new Date(list.dataUpdatedAt)} /> : null}
-            <Button variant="outline" isPending={list.isFetching} onPress={() => void list.refetch()}>
-              <Icon icon={RefreshCw} name="RefreshCw" className="size-4" />
-              {t('leadLog.refresh', 'Read again')}
-            </Button>
-          </div>
-        </div>
-
-        <search aria-label={t('leadLog.search', 'Search the log')}>
-          <form onSubmit={submit} className="flex flex-wrap items-center gap-2">
-            <label htmlFor={searchId} className="sr-only">
-              {t('leadLog.search', 'Search the log')}
-            </label>
-            <div className="relative min-w-0 flex-1 basis-56">
-              <Icon
-                icon={Search}
-                name="Search"
-                className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-[var(--color-muted)]"
-              />
-              <input
-                id={searchId}
-                type="search"
-                autoComplete="off"
-                spellCheck={false}
-                maxLength={100}
-                value={typed}
-                onChange={(e) => setTyped(e.target.value)}
-                aria-describedby={helpId}
-                placeholder={t('leadLog.search.placeholder', 'Phone, name or campaign')}
-                className={cn(
-                  inputClass,
-                  'ps-9 focus-visible:outline-2 focus-visible:outline-[color:var(--color-focus)]',
-                )}
-              />
+        {blocked ? null : (
+          <>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0">
+                <h2
+                  className="text-[length:var(--text-lg)] font-semibold text-[var(--color-ink)]"
+                  data-log-total
+                >
+                  {total === null ? label : totalWords(total)}
+                </h2>
+                <p className={QUIET}>{keptWords()}</p>
+              </div>
+              <div className="flex flex-wrap items-center gap-3">
+                {list.dataUpdatedAt > 0 ? <DataAsOf value={new Date(list.dataUpdatedAt)} /> : null}
+                <Button variant="outline" isPending={list.isFetching} onPress={() => void list.refetch()}>
+                  <Icon icon={RefreshCw} name="RefreshCw" className="size-4" />
+                  {t('leadLog.refresh', 'Read again')}
+                </Button>
+              </div>
             </div>
-            <Button type="submit" variant="outline" className="pointer-coarse:h-11">
-              {t('leadLog.search.go', 'Search')}
-            </Button>
-            {searching ? (
-              <Button variant="ghost" className="pointer-coarse:h-11" onPress={clearSearch}>
-                <Icon icon={X} name="X" className="size-4" />
-                {t('leadLog.search.clear', 'Clear search')}
-              </Button>
-            ) : null}
-            <Button
-              variant="outline"
-              className="@3xl:hidden pointer-coarse:h-11"
-              aria-expanded={filtersOpen}
-              aria-controls={filtersId}
-              onPress={() => setFiltersOpen((o) => !o)}
-            >
-              <Icon icon={SlidersHorizontal} name="SlidersHorizontal" className="size-4" />
-              {count > 0
-                ? t('leadLog.filtersOn', 'Filters ({count, number})', { count })
-                : t('leadLog.filters', 'Filters')}
-            </Button>
-            <p id={helpId} className={cn(QUIET, 'basis-full')}>
-              {searchHelpWords()}
-            </p>
-          </form>
-        </search>
 
-        <Filters id={filtersId} open={filtersOpen} filter={filter} set={set} />
+            <search aria-label={t('leadLog.search', 'Search the log')}>
+              <form onSubmit={submit} className="flex flex-wrap items-start gap-2">
+                <label htmlFor={searchId} className="sr-only">
+                  {t('leadLog.search', 'Search the log')}
+                </label>
+                <div className="flex min-w-0 flex-1 basis-56 flex-col gap-1">
+                  <div className="relative">
+                    <Icon
+                      icon={Search}
+                      name="Search"
+                      className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-[var(--color-muted)]"
+                    />
+                    <input
+                      id={searchId}
+                      type="search"
+                      autoComplete="off"
+                      spellCheck={false}
+                      maxLength={100}
+                      value={typed}
+                      onChange={(e) => {
+                        setTyped(e.target.value);
+                        if (tooShort) setTooShort(false);
+                      }}
+                      aria-describedby={helpId}
+                      aria-invalid={tooShort || undefined}
+                      placeholder={t('leadLog.search.placeholder', 'Phone, name or campaign')}
+                      className={cn(
+                        inputClass,
+                        'ps-9 focus-visible:outline-2 focus-visible:outline-[color:var(--color-focus)]',
+                      )}
+                    />
+                  </div>
+                  <p
+                    id={helpId}
+                    className={tooShort ? 'text-[length:var(--text-sm)] text-[var(--color-danger)]' : QUIET}
+                    aria-live="polite"
+                  >
+                    {tooShort ? searchShortWords() : searchHelpWords()}
+                  </p>
+                </div>
+                <Button type="submit" variant="outline" className="h-[var(--row-height)] pointer-coarse:h-11">
+                  {t('leadLog.search.go', 'Search')}
+                </Button>
+                {searching ? (
+                  <Button
+                    variant="ghost"
+                    className="h-[var(--row-height)] pointer-coarse:h-11"
+                    onPress={clearSearch}
+                  >
+                    <Icon icon={X} name="X" className="size-4" />
+                    {t('leadLog.search.clear', 'Clear search')}
+                  </Button>
+                ) : null}
+                <Button
+                  variant="outline"
+                  className="@3xl:hidden h-[var(--row-height)] pointer-coarse:h-11"
+                  aria-expanded={filtersOpen}
+                  aria-controls={filtersId}
+                  onPress={() => setFiltersOpen((o) => !o)}
+                >
+                  <Icon icon={SlidersHorizontal} name="SlidersHorizontal" className="size-4" />
+                  {count > 0
+                    ? t('leadLog.filtersOn', 'Filters ({count, number})', { count })
+                    : t('leadLog.filters', 'Filters')}
+                </Button>
+              </form>
+            </search>
+
+            <Filters id={filtersId} open={filtersOpen} filter={filter} set={set} />
+          </>
+        )}
 
         <QueryBody
           resource={t('leadLog.thisPage', 'the {lead} log', { lead: entityLabel('inquiry', 'one') })}

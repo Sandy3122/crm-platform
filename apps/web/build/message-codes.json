@@ -6096,5 +6096,12 @@
   "leadLog.tone.good": "4pa",
   "leadLog.tone.neutral": "4pb",
   "leadLog.total": "4pc",
-  "leadLog.updates": "4pd"
+  "leadLog.updates": "4pd",
+  "leadLog.parts": "4pe",
+  "leadLog.placedReason": "4pf",
+  "leadLog.search.short": "4pg",
+  "leadLog.showingOfMany": "4ph",
+  "leadLog.tone.retry": "4pi",
+  "leadLog.totalMany": "4pj",
+  "leadLog.withHttp": "4pk"
 }
