@@ -88,8 +88,11 @@ export const EXPORT_FORMAT = 'crm-tenant-export';
  *    rule decides "no click id"), and the automation of an admin Task (an older export's Tasks load without it).
  * 18 (M16-16): a new table, the campaign costs a business typed (an older export
  *    loads without them: the report shows a dash for the cost).
+ * 19 (M15-IX groups B and C): staff's notes, their mentions and the quick replies; the AI settings, the model of each job and
+ *    which providers had a key (never the key); and the "Sent by AI" mark of a message (an older export loads its messages
+ *    unmarked, and none of the rest).
  */
-export const EXPORT_FORMAT_VERSION = 18;
+export const EXPORT_FORMAT_VERSION = 19;
 /** what a restore reads (every format so far); it reports the entity types an older export does not hold */
 export const EXPORT_FORMAT_VERSIONS_READ: readonly number[] = Array.from(
   { length: EXPORT_FORMAT_VERSION },

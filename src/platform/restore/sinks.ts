@@ -14,6 +14,7 @@ import { PROGRAM_ROLE_NAMES } from '../policy/index.ts';
 import { erasedRootsAmong } from '../retention/index.ts';
 import { noteWasOnUnite } from '../tenancy/unite-locations.ts';
 import { bookingDetailSinks, listingLostTypes, listingWithoutSlot } from './booking-sinks.ts';
+import { ROLE_RESTORED_ACTION } from './changed-since.ts';
 import {
   type LoadCtx,
   type NotRestoredReason,
@@ -194,7 +195,7 @@ function roleAssignmentSink(): RestoreSink {
         await audit(tx, {
           actorType: 'system',
           actorId: null,
-          action: 'access.role_restored',
+          action: ROLE_RESTORED_ACTION,
           entityType: 'membership',
           entityId: g.membership_id,
           correlationId: ctx.correlationId,
@@ -494,4 +495,6 @@ export const platformNotRestored: Readonly<Record<string, NotRestoredReason>> = 
   // M12-06a: an old grant or approval must never open anything again
   emergency_access_grants: 'history_only',
   operator_access_requests: 'history_only',
+  // M15-IX group C: only that a key was saved goes out, never the key: the business enters its AI keys again
+  ai_provider_keys: 'reconnect',
 };

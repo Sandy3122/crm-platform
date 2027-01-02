@@ -438,6 +438,46 @@ export function restoreWorlds(
         `insert into conversation.message_stub (tenant_id, conversation_id, direction, body, provider_message_id, sent_at, created_at) values ($1, $2, 'inbound', $3, $4, $5, $5)`,
         [s.conversationId, `synthetic text ${n}`, `wamid.synthetic-${s.tag}-${n}`, at],
       );
+    // M15-IX groups B and C (format 19): a message the AI sent, a staff note with a mention, a quick reply, the AI set-up and the
+    // fact that a key was saved (the secret reference and last 4 are in the table and must never reach the export)
+    await q(
+      `insert into conversation.message_stub (tenant_id, conversation_id, direction, body, sent_at, created_at, sent_by_ai) values ($1, $2, 'outbound', 'synthetic AI reply', $3, $3, true)`,
+      [s.conversationId, at],
+    );
+    // three of each of the notes, mentions and quick replies (and job models): a load can stop inside a second batch
+    for (const n of [1, 2, 3]) {
+      const note = uuidv7();
+      await q(
+        `insert into conversation.note (tenant_id, id, conversation_id, author_membership_id, body, created_at) values ($1, $2, $3, $4, $5, $6)`,
+        [note, s.conversationId, s.membershipId, `synthetic inbox remark ${n} ${s.tag}`, at],
+      );
+      await q(
+        `insert into conversation.note_mention (tenant_id, note_id, membership_id, conversation_id, created_at) values ($1, $2, $3, $4, $5)`,
+        [note, s.membershipId, s.conversationId, at],
+      );
+      await q(
+        `insert into conversation.quick_reply (tenant_id, id, shortcut, body, created_by, created_at, updated_at) values ($1, $2, $3, $4, $5, $6, $6)`,
+        [uuidv7(), `hello-${n}-${s.tag}`, `synthetic quick reply ${n} ${s.tag}`, s.membershipId, at],
+      );
+    }
+    await q(
+      `insert into ai.provider_key (tenant_id, provider, secret_ref, key_last4, disclosure_accepted_by, disclosure_accepted_at, status, check_code, checked_at, created_at, changed_at, changed_by)
+       values ($1, 'anthropic', $2, 'Zq9x', $3, $4, 'ok', 'synthetic_check', $4, $4, $4, $3)`,
+      [`sec_ai_provider_key_${'a'.repeat(32)}`, s.membershipId, at],
+    );
+    for (const [job, enabled] of [
+      ['auto_reply', true],
+      ['summary', false],
+      ['assist', false],
+    ] as const)
+      await q(
+        `insert into ai.job_config (tenant_id, job, provider, model, enabled, changed_at, changed_by) values ($1, $2, 'anthropic', 'synthetic-model-1', $3, $4, $5)`,
+        [job, enabled, at, s.membershipId],
+      );
+    await q(
+      `insert into ai.settings (tenant_id, ai_enabled, auto_reply_enabled, instructions, knowledge, allowed_emails, changed_at, changed_by) values ($1, true, true, $2, 'synthetic knowledge', array['desk@example.invalid'], $3, $4)`,
+      [`synthetic instructions ${s.tag}`, at, s.membershipId],
+    );
     await q(
       `insert into inbound.message_attempt (id, tenant_id, connection_id, location_id, category, status, recipient_hash, provider_message_id, attempt_no, idempotency_key, created_at, updated_at, wa_conversation_id)
      select uuidv7(), $1, $2, id, 'reply', 'delivered', repeat('b', 32), $3, 1, $4, $5, $5, $6 from platform.location where tenant_id = $1 limit 1`,

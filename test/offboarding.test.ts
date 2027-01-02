@@ -1310,6 +1310,8 @@ describe('what the export does not carry is named (M11-18)', () => {
       'lead_click_marks', // M16-08d B6-0, format 17
       'task_automation', // M16-08d B6c, format 17
       'campaign_costs', // M16-16, format 18
+      'inbox_notes_and_quick_replies', // M15-IX group B, format 19
+      'ai_assistant', // M15-IX group C, format 19
     ]);
     const codes = async (id: string) => (await notInConfirmedExport(t.db, id)).map((c) => c.code);
     const today = await makeTenant(t.db, `Offboard format two ${++seq}`, 'AE');
@@ -1382,6 +1384,8 @@ describe('what the export does not carry is named (M11-18)', () => {
     // 16: M16-08f F2a, one column: how a lead's request came in (inquiry.first_touch.request_channel)
     // 17: M16-08d B6, two columns: the click names a lead ever held and the automation an admin Task is about
     // 18: M16-16, one table (the campaign costs a business typed)
+    // 19: M15-IX groups B and C, six tables (notes, their mentions, quick replies, AI settings, job models, the fact a key was saved)
+    // and one column (the mark "sent by AI" of a message)
     expect(perFormat).toEqual({
       2: 12,
       3: 8,
@@ -1400,6 +1404,7 @@ describe('what the export does not carry is named (M11-18)', () => {
       16: 1,
       17: 2,
       18: 1,
+      19: 7,
     });
     expect(
       EXPORTED_SINCE.filter((c) => c.since === 13)

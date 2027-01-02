@@ -126,6 +126,13 @@ const MOVE_SKIPS: Record<string, string> = {
   emergency_access_grants: 'history_only',
   operator_access_requests: 'history_only',
   saved_views: 'invite_again',
+  // M15-IX groups B and C (format 19): a note and its mentions name staff (invite again); the AI set-up is the business's own,
+  // and a key is never restored (reconnect)
+  conversation_notes: 'invite_again',
+  conversation_note_mentions: 'invite_again',
+  ai_settings: 'reconnect',
+  ai_job_configs: 'reconnect',
+  ai_provider_keys: 'reconnect',
 };
 
 let t: TestDb;
@@ -584,6 +591,7 @@ describe('in place: conversations, audit, role assignments, relationships', () =
       whatsapp_connections: 'reconnect',
       lead_form_pages: 'reconnect',
       meta_page_connections: 'reconnect',
+      ai_provider_keys: 'reconnect',
     });
 
     const target = await emptyTarget('people');

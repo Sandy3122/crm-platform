@@ -226,6 +226,7 @@ const minus = (a: Held, before: Held): Held =>
 const ONE_BATCH = [
   'ad_result_location_switches',
   'ad_result_settings',
+  'ai_settings', // M15-IX group C: one row for each business
   'field_settings',
   'sign_in_policy',
   'unite_connections',
@@ -1122,8 +1123,8 @@ describe('the connections that only hold history (M12-04)', () => {
     });
     // an export of today leaves out these things only (M15-S7: the WhatsApp tracking columns until min is 108; M15-DEL1: the
     // names history keeps of a deleted setting; M15-S111: saved WhatsApp media and the Meta ad names; M15-IX group A: the inbox
-    // setup of teams, chat tags, automatic sharing and availability; group B: internal notes and quick replies; group C: the
-    // AI assistant's set-up), and the clinic is asked about nothing else
+    // setup of teams, chat tags, automatic sharing and availability; groups B and C, the notes, quick replies and AI set-up,
+    // joined the export in format 19), and the clinic is asked about nothing else
     const asked = (await notInConfirmedExport(t.db, s.tenantId)).map((c) => c.code);
     expect(asked).toEqual([
       'message_contents',
@@ -1132,8 +1133,6 @@ describe('the connections that only hold history (M12-04)', () => {
       'deleted_setting_names',
       'message_media',
       'inbox_setup',
-      'inbox_notes_and_quick_replies',
-      'ai_assistant',
     ]);
     const secrets = new InMemorySecretStore();
     await deleteTenant(t.db, {
@@ -1142,14 +1141,15 @@ describe('the connections that only hold history (M12-04)', () => {
       files: rig.files,
       secrets,
       // M16 C0: the world's working ad connections name a token: the real step of the deletion forgets them first (nothing is in the
-      // store here, which counts as gone); without it the deletion is refused by name
+      // store here, which counts as gone); without it the deletion is refused by name. M15-IX group C: the same for the AI key the
+      // world saved (step ai_keys)
       outside: offboardingOutsideSteps({
         db: t.db,
         clock,
         registry,
         secrets,
         publicBaseUrl: 'https://crm.example.test',
-      }).filter((x) => x.system === 'ad_result_connections'),
+      }).filter((x) => x.system === 'ad_result_connections' || x.system === 'ai_keys'),
       acceptNotExported: asked,
     });
     const after = await rowsIn(s.tenantId);

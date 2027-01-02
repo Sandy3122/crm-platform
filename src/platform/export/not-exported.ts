@@ -109,9 +109,8 @@ export const NOT_EXPORTED: readonly NotExportedCategory[] = [
     ],
   },
   {
-    // M15-IX group A, for now: this build still runs on schema 108 and up, which has none of these, and the export names its
-    // tables and columns, so carrying them would fail every export there. They join the export in the change that moves
-    // SUPPORTED_SCHEMA.min to 114.
+    // M15-IX group A, for now. It was left out while the build still ran on schema 108, which has none of these. SUPPORTED_SCHEMA.min
+    // is 116 since the export carries groups B and C (format 19), so nothing blocks it any more: it joins in a change of its own.
     code: 'inbox_setup',
     what:
       "the inbox's teams and their members, the team a conversation was given to, each person's pinned conversations, the " +
@@ -127,26 +126,6 @@ export const NOT_EXPORTED: readonly NotExportedCategory[] = [
       'conversation.auto_assign_turn',
     ],
     columns: ['conversation.conversation.assignee_team_id'],
-  },
-  {
-    // M15-IX group B, for now, as group A: this build still runs on schema 108 and up, which has none of these tables. They join
-    // the export in the change that moves SUPPORTED_SCHEMA.min to 115. A staff photo or file is a message's media, with the
-    // received ones (`message_contents`).
-    code: 'inbox_notes_and_quick_replies',
-    what: "staff's internal notes on conversations and whom they mentioned, and the quick replies (canned texts) set up for the inbox",
-    tables: ['conversation.note', 'conversation.note_mention', 'conversation.quick_reply'],
-  },
-  {
-    // M15-IX group C, for now, as groups A and B: this build still runs on schema 108 and up, which has none of these. They join
-    // the export in the change that moves SUPPORTED_SCHEMA.min to 116. The keys themselves are never exported: the rows hold a
-    // secret store reference and the last 4 characters, and the offboarding removes each secret (step `ai_keys`).
-    code: 'ai_assistant',
-    what:
-      "the AI assistant's set-up (which AI providers the business saved a key for, the last 4 characters of each key, the " +
-      'model and switch of each job, the automatic reply rules, the approved instructions and knowledge text) and which ' +
-      'messages the assistant sent',
-    tables: ['ai.provider_key', 'ai.job_config', 'ai.settings'],
-    columns: ['conversation.message_stub.sent_by_ai'],
   },
 ];
 
@@ -431,6 +410,24 @@ export const EXPORTED_SINCE: readonly AddedCategory[] = [
     what: 'what each ad campaign cost per month, as the business typed it',
     tables: ['inquiry.campaign_cost'],
   },
+  {
+    // M15-IX group B: three new tables (SUPPORTED_SCHEMA.min moved to 116 with them)
+    since: 19,
+    code: 'inbox_notes_and_quick_replies',
+    what: "staff's internal notes on conversations and whom they mentioned, and the quick replies (canned texts) set up for the inbox",
+    tables: ['conversation.note', 'conversation.note_mention', 'conversation.quick_reply'],
+  },
+  {
+    // M15-IX group C: three new tables and the "Sent by AI" mark of a message of format 3. Never a key: of a key only that it
+    // was saved, for which provider, when and who accepted the disclosure
+    since: 19,
+    code: 'ai_assistant',
+    what:
+      "the AI assistant's set-up (for which AI providers the business saved a key, never the key itself, the model and switch " +
+      'of each job, the automatic reply rules, the approved instructions and knowledge text) and which messages the assistant sent',
+    tables: ['ai.provider_key', 'ai.job_config', 'ai.settings'],
+    columns: ['conversation.message_stub.sent_by_ai'],
+  },
 ];
 
 /** What an export of this format does not hold: today's list, and everything that joined with a later format. */
@@ -529,6 +526,13 @@ export const NOT_CLINIC_COLUMNS: Readonly<Record<string, string>> = {
   'inbound.lead_source.last_received_at': 'delivery health',
   'inbound.lead_source.last_refused_at': 'delivery health',
   'inbound.lead_source.last_refused_code': 'delivery health',
+  // M15-IX group C: an AI key never leaves; the business enters it again after a restore or a move. The check's result and code
+  // are codes, not secrets: the audit rows ai.key_saved and ai.key_replaced hold them and are exported (isolation review L4)
+  'ai.provider_key.secret_ref': 'a reference to a secret',
+  'ai.provider_key.key_last4': 'part of the key',
+  'ai.provider_key.status': "the vendor's check of the key, shown again after the key is entered",
+  'ai.provider_key.check_code': "the vendor's check of the key, shown again after the key is entered",
+  'ai.provider_key.checked_at': "the vendor's check of the key, shown again after the key is entered",
 };
 
 /**
