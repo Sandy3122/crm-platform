@@ -22,6 +22,36 @@ async function start(browser: Parameters<typeof openInbox>[0], opts: Parameters<
 }
 const rowAt = (page: Page, n: number) => listPane(page).locator('li button').nth(n);
 
+// M15-TPL-SEND follow-up: the send step of a template with a photo header and a link button (tabs, the preview, the link field)
+test('axe light ltr: the template send step with its Body, Media and Link buttons tabs', async ({ browser }) => {
+  const page = await openInbox(browser, { scheme: 'light', rtl: false });
+  const s = inboxScene({
+    rows: rows(),
+    templates: [
+      {
+        name: 'test_visit_card',
+        language: 'en',
+        category: 'transactional',
+        meta_category: 'UTILITY',
+        body: 'Hi {{variable_1}}, your card is attached.',
+        variables: ['variable_1'],
+        header: 'image',
+        url_buttons: [{ index: 1, url: 'https://example.invalid/visit/{{1}}', text: 'Track visit' }],
+      },
+    ],
+  });
+  await s.install(page);
+  await page.goto('/inbox');
+  await rowAt(page, 0).click();
+  await threadPane(page).locator('[data-action="send-template"]').click();
+  await page.getByRole('dialog').getByRole('button', { name: /Test visit card/ }).click();
+  const form = page.getByRole('dialog', { name: 'Send template message' });
+  for (const tab of ['Body', 'Media', 'Link buttons']) {
+    await form.getByRole('tab', { name: tab }).click();
+    await expectNoSeriousViolations(page);
+  }
+});
+
 test.describe('axe: no serious or critical violation', () => {
   for (const scheme of SCHEMES) {
     for (const dir of DIRS) {

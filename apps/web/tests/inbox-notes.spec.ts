@@ -120,7 +120,7 @@ test('a photo is chosen, shown as a chip with a caption, uploaded with its own t
 
 // M15-TPL-SEND follow-up: a template with a photo header and a link button gets a Media tab and an Advanced tab; Send is
 // refused on the tab that lacks something, then the photo is uploaded first and the reply carries its id and the link text.
-test('a template with a photo header and a link button: Media and Advanced tabs, refused until both are filled, then uploaded and sent', async ({ browser }) => {
+test('a template with a photo header and a link button: Media and Link buttons tabs, refused until both are filled, then uploaded and sent', async ({ browser }) => {
   const page = await openInbox(browser);
   const s = inboxScene({
     templates: [
@@ -132,7 +132,7 @@ test('a template with a photo header and a link button: Media and Advanced tabs,
         body: 'Hi {{variable_1}}, your card is attached.',
         variables: ['variable_1'],
         header: 'image',
-        url_buttons: [{ index: 1, url: 'https://example.invalid/visit/{{1}}' }],
+        url_buttons: [{ index: 1, url: 'https://example.invalid/visit/{{1}}', text: 'Track visit' }],
       },
     ],
   });
@@ -142,25 +142,26 @@ test('a template with a photo header and a link button: Media and Advanced tabs,
   await threadPane(page).getByRole('button', { name: 'Send a template' }).click();
   await page.getByRole('dialog', { name: 'WhatsApp templates' }).getByRole('button', { name: /Test visit card/ }).click();
   const form = page.getByRole('dialog', { name: 'Send template message' });
-  await expect(form.getByRole('tab')).toHaveText(['Body', 'Media', 'Advanced']);
+  await expect(form.getByRole('tab')).toHaveText(['Body', 'Media', 'Link buttons']);
   await form.getByRole('textbox', { name: /Variable 1/ }).fill('Asha');
   await form.getByRole('button', { name: 'Send', exact: true }).click();
   // the photo is missing: the Media tab opens and says so; nothing was uploaded or sent
   await expect(form.getByRole('tab', { name: /Media/ })).toHaveAttribute('aria-selected', 'true');
-  await expect(form.getByRole('alert')).toContainText('Choose the file for the header.');
+  await expect(form.getByText('Choose the file for the header.')).toBeVisible();
+  await expect(form.getByRole('button', { name: 'Choose a photo' })).toBeFocused();
   expect(s.upload.sent).toHaveLength(0);
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
   await form.locator('input[type="file"]').setInputFiles({ name: 'test-card.pdf', mimeType: 'application/pdf', buffer: png });
-  await expect(form.getByRole('alert')).toContainText('does not fit the header');
+  await expect(form.getByRole('alert')).toContainText('needs a photo');
   await form.locator('input[type="file"]').setInputFiles({ name: 'test-card.png', mimeType: 'image/png', buffer: png });
   await expect(form.getByText('test-card.png')).toBeVisible();
   await form.getByRole('button', { name: 'Send', exact: true }).click();
-  // the link text is missing: the Advanced tab opens with its field focused
-  await expect(form.getByRole('tab', { name: /Advanced/ })).toHaveAttribute('aria-selected', 'true');
-  const link = form.getByRole('textbox', { name: /Link button 1/ });
+  // the link text is missing: the Link buttons tab opens with its field focused
+  await expect(form.getByRole('tab', { name: /Link buttons/ })).toHaveAttribute('aria-selected', 'true');
+  const link = form.getByRole('textbox', { name: /Track visit/ });
   await expect(link).toBeFocused();
   await link.fill('abc-123');
-  await expect(form.getByText('https://example.invalid/visit/abc-123')).toBeVisible();
+  await expect(form.getByText('Opens: https://example.invalid/visit/abc-123')).toBeVisible();
   await form.getByRole('button', { name: 'Send', exact: true }).click();
   await expect.poll(() => s.reply.sent.length).toBe(1);
   expect(s.upload.sent[0]?.headers['content-type']).toBe('image/png');
