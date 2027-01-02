@@ -193,6 +193,7 @@ create or replace function platform.schema_version() returns integer
   language sql stable parallel safe as 'select 115';
 
 -- ==== M15-IX group C (schema 116) ====
+set local lock_timeout = '5s';
 -- M15-IX group C (PADR-110, accepted by the owner 2027-01-01): AI in the inbox. Each business brings its own key per provider and
 -- picks a model per job (summary, reply_draft, assist, auto_reply); AI may answer customers by itself inside the safety rules of
 -- src/platform/ai. Expand only and re-runnable: a new schema `ai` with four tenant tables, and one column on
@@ -210,7 +211,10 @@ create or replace function platform.schema_version() returns integer
 -- The build asks `platform.schema_version() >= 116` (aiReady) before it reads or writes any of these; below it the new routes
 -- answer 503 schema_out_of_range and no auto-reply is queued, so SUPPORTED_SCHEMA.min stays 108.
 -- Locks: new tables; ADD COLUMN with a constant default changes the catalogue only (ACCESS EXCLUSIVE for a moment, under the
--- lock_timeout above); the new CHECK is added NOT VALID and validated (SHARE UPDATE EXCLUSIVE).
+-- lock_timeout set at the top of this block). The new CHECK is added NOT VALID and is left NOT VALID on purpose: it is enforced
+-- on every new and updated row, and every existing row already passes it (the column is new and defaults to false). It is not
+-- validated here because VALIDATE in the same transaction as ADD COLUMN would keep the ACCESS EXCLUSIVE lock while it scans
+-- the whole table.
 create schema if not exists ai;
 grant usage on schema ai to crm_app;
 
@@ -343,7 +347,6 @@ begin
   end if;
 end
 $m15_ix_c_marker$;
-alter table conversation.message_stub validate constraint message_stub_sent_by_ai_outbound;
 
 -- ---- grants (repeatable as written) -------------------------------------------------------------------------------------------
 revoke all on ai.provider_key, ai.job_config, ai.settings, ai.reply_log from crm_app;
