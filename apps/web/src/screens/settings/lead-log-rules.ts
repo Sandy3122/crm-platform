@@ -19,10 +19,12 @@ export const SOURCE_KINDS: readonly SourceKind[] = [
   'incoming_webhook',
   'meta_lead_ad',
   'whatsapp',
+  'website_tracking',
 ];
 
 export const RESULTS: readonly LogResult[] = [
   'lead_made',
+  'no_lead',
   'lead_linked',
   'processing',
   'waiting',
@@ -46,6 +48,10 @@ export interface LeadLogFilter {
 }
 
 export const NO_FILTER: LeadLogFilter = { sourceKind: '', sourceId: '', result: '', days: 7 };
+
+/** How many filters differ from the default (the "Filters" button on a phone says it). */
+export const filterCount = (f: LeadLogFilter): number =>
+  [f.sourceKind !== '', f.sourceId !== '', f.result !== '', f.days !== NO_FILTER.days].filter(Boolean).length;
 
 export const isFiltered = (f: LeadLogFilter): boolean =>
   f.sourceKind !== '' || f.sourceId !== '' || f.result !== '' || f.days !== NO_FILTER.days;
@@ -96,3 +102,35 @@ export function queryOf(f: LeadLogFilter, now: number) {
 export const hasDetail = (r: LeadLogRow): boolean => r.kind === 'attempt';
 
 export const LEAD_LOG_PATH = '/settings/data/lead-log';
+
+/** The search takes 2 to 100 signs (the server says the same); a shorter text searches nothing. */
+export const searchText = (typed: string): string | null => {
+  const v = typed.trim();
+  return v.length >= 2 && v.length <= 100 ? v : null;
+};
+
+/** The body of one search page: the filter codes with the text. The text is only ever in a POST body. */
+export function searchBodyOf(f: LeadLogFilter, q: string, now: number) {
+  return { q, ...queryOf(f, now) };
+}
+
+/** Rows a page shows, and the numbers of "Showing 26 to 50". */
+export function pageSpan(
+  pageIndex: number,
+  pageSize: number,
+  onPage: number,
+): { first: number; last: number } {
+  const first = onPage === 0 ? 0 : pageIndex * pageSize + 1;
+  return { first, last: onPage === 0 ? 0 : pageIndex * pageSize + onPage };
+}
+
+/** Where it came from, in short: "google / cpc · spring_sale", or null when nothing came. */
+export function trackingLine(t: LeadLogRow['tracking']): string | null {
+  if (!t) return null;
+  const head = [t.utm_source, t.utm_medium].filter(Boolean).join(' / ');
+  const parts = [head, t.utm_campaign ?? t.ad_campaign].filter((x): x is string => Boolean(x));
+  return parts.length > 0 ? parts.join(' · ') : null;
+}
+
+/** The pretty text of what arrived: two spaces, as people read JSON. */
+export const prettyPayload = (data: unknown): string => JSON.stringify(data, null, 2) ?? '';

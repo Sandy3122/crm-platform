@@ -6,8 +6,8 @@ type Side = 'start' | 'end' | 'top' | 'bottom';
 
 const sideClasses: Record<Side, string> = {
   start:
-    'inset-y-0 start-0 w-96 max-w-full data-[entering]:-translate-x-full data-[exiting]:-translate-x-full rtl:data-[entering]:translate-x-full rtl:data-[exiting]:translate-x-full',
-  end: 'inset-y-0 end-0 w-96 max-w-full data-[entering]:translate-x-full data-[exiting]:translate-x-full rtl:data-[entering]:-translate-x-full rtl:data-[exiting]:-translate-x-full',
+    'inset-y-0 start-0 h-dvh max-h-dvh w-96 max-w-full data-[entering]:-translate-x-full data-[exiting]:-translate-x-full rtl:data-[entering]:translate-x-full rtl:data-[exiting]:translate-x-full',
+  end: 'inset-y-0 end-0 h-dvh max-h-dvh w-96 max-w-full data-[entering]:translate-x-full data-[exiting]:translate-x-full rtl:data-[entering]:-translate-x-full rtl:data-[exiting]:-translate-x-full',
   top: 'inset-x-0 top-0 w-full data-[entering]:-translate-y-full data-[exiting]:-translate-y-full',
   bottom: 'inset-x-0 bottom-0 w-full data-[entering]:translate-y-full data-[exiting]:translate-y-full',
 };
@@ -20,9 +20,12 @@ function SheetContent({
   isKeyboardDismissDisabled,
   isOpen,
   onOpenChange,
+  wide = false,
   ...props
 }: Omit<ComponentProps<typeof Modal>, 'children' | 'className'> & {
   side?: Side;
+  /** a start or end sheet for reading (a log entry, a payload): the whole screen on a phone, 44rem from a tablet up */
+  wide?: boolean;
   className?: string;
   children: ComponentProps<typeof Dialog>['children'];
 }) {
@@ -41,9 +44,12 @@ function SheetContent({
         className={cn(
           'fixed border-s border-[var(--color-line)] bg-[var(--color-surface)] text-[var(--color-ink)] shadow-[var(--shadow-elevated)] transition-transform duration-[var(--duration-normal)]',
           sideClasses[side],
+          wide && (side === 'start' || side === 'end') ? 'w-full md:w-[min(44rem,100%)]' : null,
         )}
       >
-        <Dialog className={cn('flex h-full max-h-full flex-col overflow-auto outline-none', className)}>
+        {/* the dialog takes focus when it opens: the global `:focus-visible` ring (unlayered, so it beats a plain utility) would
+            draw a 2px line along its start edge; `!` removes it here only (its controls keep theirs) */}
+        <Dialog className={cn('flex h-full max-h-full flex-col overflow-auto outline-none!', className)}>
           {children}
         </Dialog>
       </Modal>

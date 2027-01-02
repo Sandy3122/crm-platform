@@ -5,6 +5,9 @@
 //   * a website form that made a lead shows `lead_made` with its `lead_id`, and a field NAME that looks personal is not stored;
 //   * send again pressed twice at once queues one work item; on a made lead it answers `already_made`.
 // Every case also shows the other business (or the person with the right) getting its data, so none passes by seeing nothing.
+// M15-L6 adds: the search route (POST, the text in the body) keeps another business's entries out and answers 403 without the
+// right; the search text is never in the address or the API's log; a WhatsApp message's text shows only to a viewer who may read
+// message bodies, and a secret in it never shows.
 // Real PostgreSQL 18, synthetic data only. Not covered here: dismiss, the filters and the cursor, the count rows, the detail's
 // timeline and attribution.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -15,6 +18,7 @@ import { type Json, type Rig, type Side, startRig } from './support/ad-result-ro
 import { goodBody, ORIGIN_A, ORIGIN_B, phoneAE } from './support/hosted-form-rig.ts';
 
 const LOG = '/v1/lead-log';
+const SEARCH = '/v1/lead-log/search';
 const NEVER = '0194c1de-0000-7000-8000-000000000000';
 const PERSONAL_NAME = '971500001777'; // a field NAME that looks like a phone number (a form key cannot be one: see below)
 
@@ -64,6 +68,63 @@ async function submit(s: Side, form: { id: string; key: string }, origin: string
     new Date(r.clock.now().getTime() - 60_000),
   ]);
   return row.id as string;
+}
+/** a website-form submission with the visit the page sends beside it (raw, as the browser read it) */
+async function submitWithVisit(s: Side, form: { id: string; key: string }, origin: string, visit: Json) {
+  const res = await fetch(`${r.base}/v1/public/forms/${encodeURIComponent(form.key)}/submissions`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin },
+    body: JSON.stringify({
+      ...goodBody({ fields: { full_name: 'Synthetic Visit Person', phone: phoneAE() } }),
+      visit,
+    }),
+  });
+  expect(res.status, await res.text()).toBe(202);
+  const row = (
+    await r.root.query(
+      'select id from inbound.inbox where tenant_id = $1 and hosted_form_id = $2 order by received_at desc, id desc limit 1',
+      [s.tn.tenantId, form.id],
+    )
+  ).rows[0];
+  await r.root.query('update inbound.inbox set received_at = $2 where id = $1', [
+    row.id,
+    new Date(r.clock.now().getTime() - 60_000),
+  ]);
+  return row.id as string;
+}
+/** a WhatsApp message of a business, as the inbox keeps it (root: the test plants it) */
+async function whatsappEntry(s: Side, payload: Json) {
+  const route = (
+    await r.root.query(
+      `insert into inbound.route (tenant_id, system, external_id, status) values ($1, 'gallabox', $2, 'active') returning id`,
+      [s.tn.tenantId, `syn-leadlog-${crypto.randomUUID()}`],
+    )
+  ).rows[0].id as string;
+  const at = new Date(r.clock.now().getTime() - 60_000);
+  return (
+    await r.root.query(
+      `insert into inbound.inbox (tenant_id, system, event_type, route_id, vendor_event_id, payload, processed, processed_at, received_at)
+       values ($1, 'gallabox', 'message', $2, $3, $4, true, $5, $5) returning id`,
+      [s.tn.tenantId, route, `syn-msg-${crypto.randomUUID()}`, JSON.stringify(payload), at],
+    )
+  ).rows[0].id as string;
+}
+/** a website tracking visit of a business, still waiting for its chat (root: the test plants it) */
+async function siteVisit(s: Side, visit: Json) {
+  const site = (
+    await r.root.query(
+      `insert into inbound.website (tenant_id, name, public_key, allowed_origins) values ($1, 'Synthetic site', $2, $3) returning id`,
+      [s.tn.tenantId, crypto.randomUUID().replaceAll('-', ''), ['https://lp.example.com']],
+    )
+  ).rows[0].id as string;
+  const at = new Date(r.clock.now().getTime() - 60_000);
+  return (
+    await r.root.query(
+      `insert into inbound.whatsapp_site_visit (tenant_id, website_id, id_hash, visit, created_at, expires_at)
+       values ($1, $2, sha256(gen_random_uuid()::text::bytea), $3, $4, $5) returning id`,
+      [s.tn.tenantId, site, JSON.stringify(visit), at, new Date(at.getTime() + 6 * 86_400_000)],
+    )
+  ).rows[0].id as string;
 }
 /** a submission whose try failed for good: stored, then its work item is dead */
 async function failedEntry(s: Side, form: { id: string; key: string }, origin: string) {
@@ -200,5 +261,223 @@ describe('send again', () => {
     expect(made.status, made.text).toBe(200);
     expect(made.json.result).toBe('already_made');
     expect(await liveItems(A, id)).toBe(0);
+  });
+});
+
+describe('search (M15-L6)', () => {
+  it("finds A's entry by its form id; B's form id finds nothing for A; B finds its own; 403 without integrations.view", async () => {
+    const entryA = await failedEntry(A, formA, ORIGIN_A);
+    const entryB = await failedEntry(B, formB, ORIGIN_B);
+    const found = await r.call(A.admin, 'POST', SEARCH, { body: { q: formA.id } });
+    expect(found.status, found.text).toBe(200);
+    expect((found.json.data as Json[]).map((x) => x.id)).toContain(entryA);
+    const other = await r.call(A.admin, 'POST', SEARCH, { body: { q: formB.id } });
+    expect(other.status, other.text).toBe(200);
+    expect((other.json.data as Json[]).map((x) => x.id)).not.toContain(entryB);
+    expect(other.json.data).toEqual([]);
+    const own = await r.call(B.admin, 'POST', SEARCH, { body: { q: formB.id } });
+    expect((own.json.data as Json[]).map((x) => x.id)).toContain(entryB);
+
+    const denied = await r.call(noView, 'POST', SEARCH, { body: { q: formA.id } });
+    expect(denied.status, denied.text).toBe(403);
+    expect((await r.call(viewer, 'POST', SEARCH, { body: { q: formA.id } })).status).toBe(200);
+  });
+
+  it('the search text is never in the address or in the log, and the answer is not kept by a cache', async () => {
+    const marker = `zq${Math.random().toString(36).slice(2, 10)}campaign`;
+    const before = r.logs.length;
+    const res = await r.call(A.admin, 'POST', SEARCH, { body: { q: marker } });
+    expect(res.status, res.text).toBe(200);
+    expect(res.headers.get('cache-control')).toContain('no-store');
+    // the text is in the body (the route is a POST, fixed address), and nothing the API wrote holds it
+    expect(r.logs.slice(before).join('\n')).not.toContain(marker);
+    expect(r.logs.join('\n')).not.toContain(marker);
+    // and the list never reads a search text from its address: one put there changes nothing
+    const plain = ((await r.call(A.admin, 'GET', LOG)).json.data as Json[]).map((x) => x.id);
+    const viaQuery = await r.call(A.admin, 'GET', LOG, { query: `?q=${NEVER}` });
+    expect(viaQuery.status).toBe(200);
+    expect(plain.length).toBeGreaterThan(0);
+    expect((viaQuery.json.data as Json[]).map((x) => x.id)).toEqual(plain);
+  });
+});
+
+describe('a WhatsApp message (M15-L6)', () => {
+  it('its text shows only to a viewer who may read message bodies; a token in it never shows', async () => {
+    const text = 'Synthetic question about opening hours';
+    const id = await whatsappEntry(A, {
+      whatsapp: { type: 'text', text: { body: text }, from: '971500009876' },
+      api_token: 'tok-synthetic-secret',
+      session: 'eyJhbGciOiJIUzI1NiJ9.synthetic',
+    });
+
+    const listed = ((await r.call(viewer, 'GET', LOG)).json.data as Json[]).find((x) => x.id === id);
+    expect(listed, 'every incoming item is listed, a WhatsApp message too').toBeDefined();
+    expect(listed.result).toBe('no_lead');
+
+    const hidden = await r.call(viewer, 'GET', `${LOG}/${id}`);
+    expect(hidden.status, hidden.text).toBe(200);
+    expect(hidden.json.payload.state).toBe('hidden');
+    expect(hidden.text).not.toContain(text);
+    expect(hidden.text).not.toContain('tok-synthetic-secret');
+
+    const reader = (await A.as(['integrations.view', 'health_data.view'])).cookie;
+    const shown = await r.call(reader, 'GET', `${LOG}/${id}`);
+    expect(shown.status, shown.text).toBe(200);
+    expect(shown.json.payload.state).toBe('shown');
+    expect(shown.text).toContain(text);
+    expect(shown.text).not.toContain('tok-synthetic-secret');
+    expect(shown.text).not.toContain('eyJhbGciOiJIUzI1NiJ9');
+    // the person's number shows only to a viewer who may see contacts
+    expect(shown.text).not.toContain('971500009876');
+    const withContacts = (await A.as(['integrations.view', 'health_data.view', 'contacts.view'])).cookie;
+    expect((await r.call(withContacts, 'GET', `${LOG}/${id}`)).text).toContain('971500009876');
+  });
+
+  it('contacts.view at one Location does not show the people of a message, which has no Location', async () => {
+    const id = await whatsappEntry(A, {
+      whatsapp: {
+        type: 'text',
+        text: { body: 'Synthetic hello' },
+        from: '971500004321',
+        wa_id: '971500004321',
+      },
+    });
+    const oneLocation = (
+      await A.as(['integrations.view', 'health_data.view'], {
+        at: { locationId: A.w.locationId, perms: ['contacts.view'] },
+      })
+    ).cookie;
+    const seen = await r.call(oneLocation, 'GET', `${LOG}/${id}`);
+    expect(seen.status, seen.text).toBe(200);
+    expect(seen.json.payload.state).toBe('shown');
+    expect(seen.text).toContain('Synthetic hello');
+    expect(seen.text).not.toContain('971500004321');
+  });
+});
+
+describe('another business, every type (M15-L6)', () => {
+  it("B's website tracking visit and WhatsApp message answer 404 to A, like an unknown id; B reaches both", async () => {
+    const visitB = await siteVisit(B, {
+      first: { page: 'https://lp.example.com/offer', values: { utm_source: 'google' } },
+    });
+    const chatB = await whatsappEntry(B, { whatsapp: { type: 'text', text: { body: 'Synthetic hello' } } });
+    for (const id of [visitB, chatB]) {
+      const theirs = await r.call(A.admin, 'GET', `${LOG}/${id}`);
+      expect(theirs.status, theirs.text).toBe(404);
+      expect(theirs.json?.type).toBe((await r.call(A.admin, 'GET', `${LOG}/${NEVER}`)).json?.type);
+      expect((await r.call(B.admin, 'GET', `${LOG}/${id}`)).status).toBe(200);
+    }
+    const idsA = ((await r.call(A.admin, 'GET', LOG)).json.data as Json[]).map((x) => x.id);
+    expect(idsA).not.toContain(visitB);
+    expect(idsA).not.toContain(chatB);
+  });
+});
+
+describe('what a web address carried (M15-L6, H1)', () => {
+  it('a form visit with a click id and an e-mail in its address never shows either, in the detail or through search', async () => {
+    const id = await submitWithVisit(A, formA, ORIGIN_A, {
+      first: {
+        at: new Date(r.clock.now().getTime() - 3_600_000).toISOString(),
+        page: `${ORIGIN_A}/offer?email=leak.person%40example.com&token=resetcode123`,
+        referrer: 'https://search.example.com/?q=leak.person%40example.com',
+        values: {
+          utm_source: 'synthsource',
+          utm_campaign: 'synthspring',
+          email: 'leak.person@example.com',
+          gclid: 'Cj0SyntheticClick',
+        },
+      },
+      click_ids: { gclid: 'Cj0SyntheticClick' },
+    });
+    const d = await r.call(A.admin, 'GET', `${LOG}/${id}`);
+    expect(d.status, d.text).toBe(200);
+    expect(d.json.payload.state).toBe('shown');
+    for (const secret of ['leak.person', 'Cj0SyntheticClick', 'resetcode123'])
+      expect(d.text, secret).not.toContain(secret);
+    expect(d.text).toContain('synthsource');
+    expect(d.json.payload.masked).toBeGreaterThan(0);
+    const list = ((await r.call(A.admin, 'GET', LOG)).json.data as Json[]).find((x) => x.id === id);
+    expect(JSON.stringify(list)).not.toContain('leak.person');
+
+    for (const q of ['leak.person@example.com', 'Cj0SyntheticClick', 'resetcode123']) {
+      const found = await r.call(A.admin, 'POST', SEARCH, { body: { q } });
+      expect(found.status, found.text).toBe(200);
+      expect(
+        (found.json.data as Json[]).map((x) => x.id),
+        q,
+      ).not.toContain(id);
+    }
+    const byUtm = await r.call(A.admin, 'POST', SEARCH, { body: { q: 'synthspring' } });
+    expect((byUtm.json.data as Json[]).map((x) => x.id)).toContain(id);
+  });
+});
+
+describe('search by a person (M15-L6)', () => {
+  it('a phone number finds the entry for a viewer who may see the person, not for one who may not', async () => {
+    const phone = phoneAE();
+    const res = await fetch(`${r.base}/v1/public/forms/${encodeURIComponent(formA.key)}/submissions`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: ORIGIN_A },
+      body: JSON.stringify(goodBody({ fields: { full_name: 'Synthetic Phone Person', phone } }, phone)),
+    });
+    expect(res.status, await res.text()).toBe(202);
+    await drain();
+    const id = (
+      await r.root.query(
+        'select id from inbound.inbox where tenant_id = $1 and hosted_form_id = $2 order by received_at desc, id desc limit 1',
+        [A.tn.tenantId, formA.id],
+      )
+    ).rows[0].id as string;
+    await r.root.query('update inbound.inbox set received_at = $2 where id = $1', [
+      id,
+      new Date(r.clock.now().getTime() - 60_000),
+    ]);
+    const q = phone.replace(/\D/g, '').slice(-9);
+    const admin = await r.call(A.admin, 'POST', SEARCH, { body: { q } });
+    expect(admin.status, admin.text).toBe(200);
+    expect((admin.json.data as Json[]).map((x) => x.id)).toContain(id);
+    const blind = await r.call(viewer, 'POST', SEARCH, { body: { q } });
+    expect(blind.status, blind.text).toBe(200);
+    expect((blind.json.data as Json[]).map((x) => x.id)).not.toContain(id);
+  });
+
+  it('a held person is never found by their phone number, not even by an admin', async () => {
+    const phone = phoneAE();
+    const res = await fetch(`${r.base}/v1/public/forms/${encodeURIComponent(formA.key)}/submissions`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: ORIGIN_A },
+      body: JSON.stringify(goodBody({ fields: { full_name: 'Synthetic Held Person', phone } }, phone)),
+    });
+    expect(res.status, await res.text()).toBe(202);
+    await drain();
+    const made = (
+      await r.root.query(
+        `select i.id, q.contact_id from inbound.inbox i join inquiry.inquiry q
+           on q.tenant_id = i.tenant_id and q.id = i.inquiry_id
+          where i.tenant_id = $1 and i.hosted_form_id = $2 order by i.received_at desc, i.id desc limit 1`,
+        [A.tn.tenantId, formA.id],
+      )
+    ).rows[0] as { id: string; contact_id: string };
+    await r.root.query('update inbound.inbox set received_at = $2 where id = $1', [
+      made.id,
+      new Date(r.clock.now().getTime() - 60_000),
+    ]);
+    const q = phone.replace(/\D/g, '').slice(-9);
+    const before = await r.call(A.admin, 'POST', SEARCH, { body: { q } });
+    expect((before.json.data as Json[]).map((x) => x.id)).toContain(made.id);
+    // the hold, as the tenant's own hold machinery leaves it: the hold row and the search rows that follow it
+    await r.root.query(
+      `insert into platform.retention_hold (tenant_id, entity_type, record_id, reason, review_on, placed_at)
+       values ($1, 'contact', $2, 'legal_request', '2031-01-01', $3)`,
+      [A.tn.tenantId, made.contact_id, r.clock.now()],
+    );
+    await r.root.query(
+      `update platform.search_entry set held = true
+        where tenant_id = $1 and (record_id = $2 or record_id in (select id from inquiry.inquiry where contact_id = $2))`,
+      [A.tn.tenantId, made.contact_id],
+    );
+    const after = await r.call(A.admin, 'POST', SEARCH, { body: { q } });
+    expect(after.status, after.text).toBe(200);
+    expect((after.json.data as Json[]).map((x) => x.id)).not.toContain(made.id);
   });
 });

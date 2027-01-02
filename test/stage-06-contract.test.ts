@@ -87,7 +87,8 @@ describe('writes', () => {
   // the preview of "also fill older leads" (M16-03b) stores nothing, like the bulk preview;
   // a tap on a website's WhatsApp button is a browser beacon, and its code is stored once (whatsapp-tap-route.test.ts)
   const WITHOUT_KEY =
-    /^POST \/v1\/(search|conversations\/search$|inquiries\/bulk\/preview|tracking\/fill\/preview$|tracking\/websites\/pattern-check$|auth\/|signup\/|memberships\/invites$|oauth\/token$|public\/forms\/|public\/lead-sources\/|public\/websites\/\{key\}\/whatsapp-taps$|workflows\/\{id\}\/try$|ad-results\/connections\/google\/sign-in$)|^PUT \/v1\/ad-results\/connections\/google\/account$|^DELETE \/v1\/ad-results\/connections\/google\/pick$|^POST \/v1\/conversations\/\{id\}\/ai\/(summary|reply-draft|assist)$|^PUT \/v1\/ai\/keys\/\{provider\}$/;
+    /^POST \/v1\/(search|conversations\/search$|lead-log\/search$|inquiries\/bulk\/preview|tracking\/fill\/preview$|tracking\/websites\/pattern-check$|auth\/|signup\/|memberships\/invites$|oauth\/token$|public\/forms\/|public\/lead-sources\/|public\/websites\/\{key\}\/whatsapp-taps$|workflows\/\{id\}\/try$|ad-results\/connections\/google\/sign-in$)|^PUT \/v1\/ad-results\/connections\/google\/account$|^DELETE \/v1\/ad-results\/connections\/google\/pick$|^POST \/v1\/conversations\/\{id\}\/ai\/(summary|reply-draft|assist)$|^PUT \/v1\/ai\/keys\/\{provider\}$/;
+  // M15-L6: `POST /v1/lead-log/search` is a search of the Lead log: the text travels in the body and nothing is stored
   // M15-IX: `POST /v1/conversations/search` is a search, as `/v1/search`: the words travel in the body and nothing is stored
   // M15-S7: `POST /v1/tracking/websites/pattern-check` is the test box of a pattern: a read that stores, audits and logs nothing
   // M16-14a: `POST /v1/ad-results/connections/google/sign-in` is a sign-in step: its state is single-use, and a stored answer would keep the state for a day

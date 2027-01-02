@@ -1855,3 +1855,112 @@ Open follow-ups:
 - The template dialog: the shape of `buttonValues` is not confirmed; the Media and Advanced tabs are not built.
 - UI review points L4 and L9 are not done.
 - Scratch databases `crm_rvc_*` and `crm_test_template_m15cfix` can be dropped.
+
+## M15-L6: Lead log like an API log, with the UTM values shown (owner, 2027-01-02)
+
+Status: done; live on AWS from `a7456598` (task definitions revision 17), merged by PR #369 · Migration: no ·
+Changes `infra/`: no · API: additive (one new route `POST /v1/lead-log/search`, new optional fields, two new enum values; the
+owner approved the 14 oasdiff lines on 2027-01-02).
+
+The owner's words: "Lead logs means it should clearly like this what we are getting and everything. we are tracking the UTM
+params right those should also show properly." Then: show it like the Ledsak "Api Logs" screen, and make it responsive.
+
+What it does, in plain words: the Lead log now lists everything that came in (WhatsApp messages and delivery notices, website
+forms, website tracking visits, server forms, incoming webhooks and Meta leads), newest first, as "All logs (N)". Each row shows
+the type, the date and time ("10 minutes ago"), a status pill with the HTTP code we answered, a one-line response message and a
+View button. Where a UTM source or campaign is known, the row shows it. View opens "Log details": the status pill, a Timestamp card,
+the Message as it arrived (pretty JSON that scrolls inside its own box), Where it came from (all five UTM values, the ad ids and
+names, landing page and referrer, which click ids came), Where each field went, and the Updates timeline ("Step 1 of 3", each
+with its job id and tries). On a phone the rows become cards, the filters fold behind a Filters button, and the details fill the
+screen; from a tablet up the details are a 44rem side sheet.
+
+The gap, measured first:
+1. The list never showed UTM values.
+2. **The real UTM cause:** the detail of an incoming-webhook entry that did not make a lead never read its attribution, so "What
+   arrived" showed `utm_source` but "Where it came from" said none. Fix: `webhookTracking` in `src/platform/inbound/lead-log.ts`
+   reads the kept body (`readLeadSourceBody`, the form map, `splitDelivery(...).visit`) and builds the attribution for the list and
+   the detail.
+3. `attributionOfVisit` let the latest touch override the first, unlike the lead's own first touch. Now the first touch wins.
+4. A made lead's attribution shows only to a viewer who may see the lead (unchanged, by design, PADR-106).
+5. Wording: a tracking visit showed as "Placed" and `no_mapping` fell to the general text. Fixed.
+
+Choices made (the owner could not be reached; each is the safe default):
+- Every incoming item is shown by default. The Result filter narrows it (new result `no_lead`: "Received, no lead needed", for a
+  WhatsApp message or notice that was processed and a tracking visit). No "show all" switch.
+- Website tracking = the site visits (`inbound.whatsapp_site_visit`, kept 7 days). The WhatsApp taps are left out: they have no id
+  column and their hash must never go into an address.
+- The HTTP code is the fixed answer of each door (website form, webhook and server form 202; Meta and WhatsApp 200; a tracking
+  visit 204; refusals 400, 401, 403, 413, 429), not a stored value.
+- The list row's preview shows field NAMES, ids and the landing page only, never a value (the PADR-106 list promise). Values are in
+  the detail, field by field, with a restricted field, a click id, a visitor id, a secret or a link shown as `[hidden]`.
+- A WhatsApp message's text shows only to a viewer who may read message bodies at every Location (`messageBodiesEverywhere`,
+  the one list `MESSAGE_BODY_PERMISSIONS`); others see "hidden". An erased message says so. Secret-named keys and URLs are hidden.
+- Search: the text goes in the body of `POST /v1/lead-log/search` (2 to 100 characters), never in the address, the query key or
+  the log; non-personal filters stay in the address. A phone number or a name is found through the one search layer
+  (`findCandidates`, `inquirySearchEntity`) and then only the leads the viewer may see; campaign and source text through
+  `leadIdsByTracking`. The answer is `no-store`.
+- Pages: 25 rows a page over the cursor, "Showing 1 to 25 of N", Previous / Page n / Next. The total is on the first page. It
+  counts rows (an hourly count row is one row and says its own count inside the row) and stops past 10,000: the server answers
+  10001 and the screen says "All logs (10,000+)" and "of more than 10,000".
+- `SheetContent` and `FormSheet` take an optional `wide` (full width on a phone, `min(44rem, 100%)` from `md` up). A wide
+  `FormSheet` has a close button (X) at the top end, as the owner asked ("There should be a cancel button at the top right
+  corner"); focus goes back to the View button. Close at the bottom, Escape and a click outside close a wide sheet (a form
+  sheet still never closes by a click outside). A wide sheet is 100dvh high at the inline end; its header (title and X) stays at
+  the top and only its body scrolls, so "What you can do", Send again, Dismiss and Close are always reachable (the owner's bug at
+  about 1280 px, 2027-01-02: the bottom was cut off; checked at 1280x720, 1440x900, 768x1024 and 375x667, scrolled to the end).
+
+Files: `src/platform/inbound/lead-log.ts`, `src/modules/inquiry/lead-log-read.ts`, `src/modules/inquiry/index.ts`,
+`src/modules/integration/lead-log-routes.ts`, `api/openapi.yaml`, the two generated type files,
+`apps/web/src/screens/settings/lead-log*.ts(x)`, `apps/web/src/components/ui/sheet.tsx`, `apps/web/src/records/form-sheet.tsx`,
+`apps/web/src/api/client.ts`, `apps/web/build/message-codes.json`.
+
+Review fixes (2027-01-02, after `isolation-auditor` "merge after fixes" and `ui-reviewer` "ship after fixes"):
+- Isolation: a website visit shows only its `utm_*` values and pages without their query (other values and the click-id names
+  are `[hidden]` and counted), and search reads only those kept UTM values; the 90-day period is checked and clamped before the
+  person search; the search spends the search limits (`runSearch`, 429); a WhatsApp message shows an allow-list of keys, the
+  phone numbers and names only with `contacts.view`, and hides `eyJ...`, `sk_...` and `Bearer ...` values and `//` links;
+  expired site visits are left out and `whatsapp_ref` is hidden; a body is shown only while the entry is not placed.
+- Screen: a try that will be repeated is "Will retry" (warning), queued and running are "In progress", only failed and dropped
+  are "Failed"; a refused or failed list shows only that state under the title; larger tap targets on touch screens; field names
+  and UTM values read left to right in a right-to-left page; a search of one sign says "Type at least 2 characters." under the
+  box; separators come from messages (`Intl.ListFormat` for the field names); no 2px focus line on the sheet's start edge; one
+  line of response message from `@3xl`; one panel radius in the sheet.
+
+Tests (synthetic data, real PostgreSQL 18), in `test/lead-log-api.test.ts`: the search keeps another business's entries out and
+answers 403 without `integrations.view`; the search text is never in the log and the list reads no search text from its address;
+a WhatsApp message's text shows only with a body permission and a token in it never shows; another business's website visit and
+WhatsApp entry answer 404; a web address's click ids, e-mail and tokens never show in the list, the detail or a search, and its
+UTM value is found; a phone number finds an entry only for a viewer who may see the person, and a held person is never found,
+not even by an admin. Browser spec (written, run at the milestone close): `apps/web/tests/lead-log.spec.ts` (4 tests: axe on the
+list and the open sheet, Enter and Escape with focus back on View, no search text in the address); the screen is in the
+`a11y.spec.ts` route list. `test/stage-06-contract.test.ts`: the
+search route is a read without an idempotency key, like `/v1/conversations/search`. Command:
+`npx vitest run test/lead-log-api.test.ts test/lead-log-gaps.test.ts` (18 passed), the contract files
+`test/stage-06-contract.test.ts test/api-samples.test.ts test/api-docs-routes.test.ts test/proofs/a1-m12-contract.test.ts`
+(223 passed), and the web `npx vitest run src/screens/settings src/records src/components/ui` (339 passed).
+Checks: biome, typecheck, boundaries, `check:repo`, web tsc: green. Web build: all chunks 757.31 of 760 kB (not raised), first
+load 93.77 of 170 kB.
+Screenshots (local, git-ignored): `apps/web/screenshots/leadlog-v2/after-*.png`, `fix-*.png` (375, 768, 1440, right-to-left,
+dark, the refused state) and `sheet-bottom-*.png` (the sheet scrolled to its end at four sizes).
+
+Owner: approved the 14 additive oasdiff lines ("Continue", 2027-01-02); committed in `a7456598`, `npm run api:changelog` run
+(no change). GitHub run green on `a7456598`; deployed with no migration; edge test passed and the api and worker logs had no errors.
+
+Follow-ups:
+- Search does not read the kept webhook bodies (a word that only came in a webhook's body is not found).
+- WhatsApp taps are not in the log (no id column).
+- An index on all inbox rows `(tenant_id, received_at desc, id desc)`: the partial `inbox_lead_log` index no longer covers the
+  WhatsApp rows. A migration, only if measured.
+- A history per try is not kept: the timeline shows the work items and their last try only.
+- The `masked` count slightly over-counts a page address that was only tidied (its query or fragment removed).
+- A page path itself may carry an id or a name (`/thank-you/jane`); only the query and fragment are removed today.
+- No test yet that expired website tracking visits are left out (the code filters `expires_at > now`).
+- **Owner decision:** the older rule, already in `main`, that the contact values of a lead not made yet (a website form's or a
+  webhook's answers) show in "Log details" without `contacts.view` (they are shown field by field under the log's rules). Keep it,
+  or ask for `contacts.view` business-wide as a WhatsApp message now does.
+- Reviewers: `isolation-auditor` ran twice and `ui-reviewer` once. Every high and medium finding is fixed. The second isolation
+  pass found one more medium: a WhatsApp message's phone numbers and names showed with `contacts.view` at any one Location.
+  It is fixed: they need a business-wide `contacts.view`, with a test. Its three lows are fixed too: camelCase secret names
+  (`appKey`, `authKey`, `pinCode`), the same value check for the UTM values in the list and "Where it came from", and every
+  filter checked before the search looks for a person.
+

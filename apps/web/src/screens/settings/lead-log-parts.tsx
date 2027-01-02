@@ -10,6 +10,7 @@ import {
   Loader,
   Megaphone,
   MessageCircle,
+  MousePointerClick,
   Server,
   Trash2,
   Webhook,
@@ -18,7 +19,7 @@ import type { ComponentType } from 'react';
 import { Badge, type BadgeProps } from '@/components/ui/badge';
 import { Icon } from '@/components/ui/icon';
 import type { LogResult } from './lead-log-rules';
-import { isolate, resultName, sourceKindName } from './lead-log-words';
+import { isolate, resultName, resultShort, sourceKindName, withHttpWords } from './lead-log-words';
 
 type Variant = NonNullable<BadgeProps['variant']>;
 type Glyph = ComponentType<{ className?: string }>;
@@ -43,9 +44,20 @@ const RESULT: Record<LogResult, { variant: Variant; icon: Glyph; name: string }>
   spam: { variant: 'secondary', icon: Trash2, name: 'Trash2' },
   erased: { variant: 'secondary', icon: Eraser, name: 'Eraser' },
   dismissed: { variant: 'secondary', icon: Ban, name: 'Ban' },
+  no_lead: { variant: 'success', icon: CircleCheck, name: 'CircleCheck' },
 };
 
-export function ResultBadge({ result }: { result: LogResult }) {
+/** The result in words with its icon; `http` adds the status we answered the sender ("· 202"). */
+export function ResultBadge({
+  result,
+  http,
+  short = false,
+}: {
+  result: LogResult;
+  http?: number | null;
+  /** the short word (the list's status pill); the full one is its accessible name */
+  short?: boolean;
+}) {
   const b = RESULT[result] ?? RESULT.processing;
   return (
     <Badge
@@ -54,7 +66,15 @@ export function ResultBadge({ result }: { result: LogResult }) {
       className="gap-1 whitespace-nowrap text-[var(--color-ink)]"
     >
       <Icon icon={b.icon} name={b.name} className={`size-3.5 ${TONE[b.variant]}`} />
-      {resultName(result)}
+      {short ? (
+        <>
+          <span aria-hidden="true">{resultShort(result)}</span>
+          <span className="sr-only">{resultName(result)}</span>
+        </>
+      ) : (
+        resultName(result)
+      )}
+      {http ? <span className="tabular-nums text-[var(--color-muted)]">{withHttpWords(http)}</span> : null}
     </Badge>
   );
 }
@@ -65,6 +85,7 @@ const SOURCE_ICON: Record<string, { icon: Glyph; name: string }> = {
   incoming_webhook: { icon: Webhook, name: 'Webhook' },
   meta_lead_ad: { icon: Megaphone, name: 'Megaphone' },
   whatsapp: { icon: MessageCircle, name: 'MessageCircle' },
+  website_tracking: { icon: MousePointerClick, name: 'MousePointerClick' },
 };
 
 /** The kind of source with its icon, and the name the business gave it under it. */

@@ -3067,3 +3067,17 @@ GET /v1/conversations/{id}/templates added the optional property `data/items/sam
 GET /v1/conversations/{id}/templates added the optional property `data/items/unsupported` to the response with the `200` status
 GET /v1/conversations/{id}/templates added the optional property `data/items/variables` to the response with the `200` status
 GET /v1/conversations/{id}/messages added the optional property `data/items/sent_by_ai` to the response with the `200` status
+GET /v1/lead-log added the optional property `data/items/summary` to the response with the `200` status
+GET /v1/lead-log added the optional property `data/items/tracking` to the response with the `200` status
+GET /v1/lead-log added the optional property `total` to the response with the `200` status
+GET /v1/lead-log/{id} added the optional property `attribution/landing_page` to the response with the `200` status
+GET /v1/lead-log/{id} added the optional property `attribution/referrer` to the response with the `200` status
+GET /v1/lead-log/{id} added the optional property `payload` to the response with the `200` status
+GET /v1/lead-log/{id} added the optional property `row/summary` to the response with the `200` status
+GET /v1/lead-log/{id} added the optional property `row/tracking` to the response with the `200` status
+GET /v1/lead-log/{id} added the optional property `timeline/items/job_id` to the response with the `200` status
+GET /v1/lead-log/{id} added the optional property `timeline/items/tries` to the response with the `200` status
+GET /v1/lead-log added the new `no_lead` enum value to the `data/items/result` response property for the response status `200`
+GET /v1/lead-log added the new `website_tracking` enum value to the `data/items/source/kind` response property for the response status `200`
+GET /v1/lead-log/{id} added the new `no_lead` enum value to the `row/result` response property for the response status `200`
+GET /v1/lead-log/{id} added the new `website_tracking` enum value to the `row/source/kind` response property for the response status `200`

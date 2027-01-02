@@ -14140,11 +14140,12 @@ paths:
       tags: [Integrations]
       summary: The lead log
       description: >
-        Needs `integrations.view`. Every attempt to bring in a lead from a website form, a server form, an incoming webhook,
-        a Meta lead ad or a WhatsApp chat (only chats that made or joined a lead), and hourly counts of attempts that were
-        refused or dropped before they were stored (`kind` `count`). Newest first, by page (`next_cursor`). `from` and `to`
-        are at most 90 days apart; without them the last 7 days. Ids, codes, counts and times only: never a name, a phone,
-        an e-mail or an answer. `lead_id` only when the viewer may see that lead (its Location, and a person under a hold only
+        Needs `integrations.view`. Everything that came in: website forms, server forms, incoming webhooks, Meta lead ads,
+        every WhatsApp entry (messages and delivery statuses; `no_lead` when it needed no lead) and, from M15-L6, a website's
+        tracking visits still waiting for their chat, with hourly counts of attempts that were refused or dropped before they
+        were stored (`kind` `count`). `result` narrows it. Newest first, by page (`next_cursor`). `from` and `to` are at most
+        90 days apart; without them the last 7 days. Ids, codes, counts, times, field names and URL values only: never a
+        name, a phone, an e-mail or an answer. `lead_id` only when the viewer may see that lead (its Location, and a person under a hold only
         with `retention_hold.view`), otherwise null; the row is shown either way. History is kept 90 days.
       parameters:
         - name: source_kind
@@ -14175,6 +14176,38 @@ paths:
           in: query
           required: false
           schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+      responses:
+        '200':
+          description: One page of the log.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LeadLogPage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/lead-log/search:
+    post:
+      operationId: searchLeadLog
+      tags: [Integrations]
+      summary: Search the lead log
+      description: >
+        Needs `integrations.view`. The same page as `GET /v1/lead-log`, for a search text: the text is sent in the body, so a phone
+        number or a name is never in an address or a log. A phone number (6 digits or more) or a name finds the leads of people
+        the caller may find in the lead search (`inquiries.view` at the lead and `contacts.view` at the person; never a person under
+        a hold); a campaign, ad set or ad (name or id) or a UTM value finds made leads the caller may see, and kept entries whose
+        visit holds it in a UTM value or a page (never another web address value); a source or Page name, a Meta lead, form or
+        ad id finds its entries. Hourly count rows are not searched. `from` and `to` are checked before anything is looked up.
+        Spends from the search limits (429 when they are used up). `total` counts the rows the search holds (first page only).
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LeadLogSearch' }
       responses:
         '200':
           description: One page of the log.
@@ -23214,10 +23247,15 @@ components:
         result: { type: string, enum: [queued, already_queued, already_done, dismissed] }
     LeadLogSourceKind:
       type: string
-      enum: [website_form, server_form, incoming_webhook, meta_lead_ad, whatsapp]
+      description: >
+        `website_tracking` (M15-L6): a website's tracking visit still waiting for its WhatsApp chat (kept at most 7 days).
+      enum: [website_form, server_form, incoming_webhook, meta_lead_ad, whatsapp, website_tracking]
     LeadLogResult:
       type: string
-      enum: [lead_made, lead_linked, processing, waiting, failed, refused, spam, erased, dismissed]
+      description: >
+        `no_lead` (M15-L6): taken in, and it did not need a lead (a WhatsApp message of a known chat, a delivery status, a
+        website's tracking visit).
+      enum: [lead_made, lead_linked, processing, waiting, failed, refused, spam, erased, dismissed, no_lead]
     LeadLogRow:
       type: object
       required: [id, kind, at, source, result, reason, step, count, lead_id, customer_new, can_send_again, can_dismiss]
@@ -23242,6 +23280,53 @@ components:
         customer_new: { type: [boolean, 'null'] }
         can_send_again: { type: boolean }
         can_dismiss: { type: boolean }
+        tracking:
+          type: [object, 'null']
+          description: >
+            Where it came from, in short: the URL values of a body still kept (a lead not made yet), or of the made lead when the
+            caller may see it; null when none came. `ad_campaign` is the ad campaign's name, else its id.
+          required: [utm_source, utm_medium, utm_campaign, ad_campaign]
+          additionalProperties: false
+          properties:
+            utm_source: { type: [string, 'null'] }
+            utm_medium: { type: [string, 'null'] }
+            utm_campaign: { type: [string, 'null'] }
+            ad_campaign: { type: [string, 'null'] }
+        summary:
+          type: object
+          description: >
+            What the one-line summary says, without a personal value: a website form's landing page (kept without its query),
+            a Meta lead's Page name, form id and lead id, the processing item's id (`job_id`), a WhatsApp entry's kind
+            (`message`, `status`, `other`) and a delivery status word, the names of the fields that arrived (never a value;
+            a name that looks like a phone number or an e-mail address is left out), and the HTTP status we answered the
+            sender with (fixed per door: what it answers an entry it kept, or the refusal it counted).
+          required: [landing_page, page_name, form_id, lead_ref, job_id, event, notice_status, field_names, http_status]
+          additionalProperties: false
+          properties:
+            landing_page: { type: [string, 'null'] }
+            page_name: { type: [string, 'null'] }
+            form_id: { type: [string, 'null'] }
+            lead_ref: { type: [string, 'null'] }
+            job_id: { type: [string, 'null'] }
+            event: { type: [string, 'null'] }
+            notice_status: { type: [string, 'null'] }
+            field_names:
+              type: [array, 'null']
+              items: { type: string }
+            http_status: { type: [integer, 'null'] }
+    LeadLogSearch:
+      type: object
+      required: [q]
+      additionalProperties: false
+      properties:
+        q: { type: string, minLength: 2, maxLength: 100, description: 'A phone number, a name, a campaign, a form or lead id.' }
+        source_kind: { $ref: '#/components/schemas/LeadLogSourceKind' }
+        source_id: { type: string, maxLength: 64 }
+        result: { $ref: '#/components/schemas/LeadLogResult' }
+        from: { type: string, format: date-time }
+        to: { type: string, format: date-time }
+        cursor: { type: string, maxLength: 200 }
+        limit: { type: integer, minimum: 1, maximum: 100, default: 50 }
     LeadLogPage:
       type: object
       required: [data, next_cursor, as_of]
@@ -23250,6 +23335,11 @@ components:
         data: { type: array, items: { $ref: '#/components/schemas/LeadLogRow' } }
         next_cursor: { type: [string, 'null'] }
         as_of: { type: string, format: date-time }
+        total:
+          type: [integer, 'null']
+          description: >
+            How many rows the filter holds (an attempt is one row, an hourly count row is one row and says its own count); on the
+            first page only, null on later pages. Counting stops past 10,000: a total of 10001 means more than 10,000.
     LeadLogDetail:
       type: object
       required: [row, timeline, next_try_at, body_kept_until, fields, hidden_fields, values_shown, attribution]
@@ -23264,8 +23354,10 @@ components:
             additionalProperties: false
             properties:
               at: { type: string, format: date-time }
-              step: { type: string }
+              step: { type: string, description: 'received, queued, running, tried, processed, failed, dropped or done.' }
               code: { type: [string, 'null'] }
+              job_id: { type: [string, 'null'], description: 'The processing item this step belongs to.' }
+              tries: { type: [integer, 'null'], description: 'How many tries the processing item had by then.' }
         next_try_at: { type: [string, 'null'], format: date-time }
         body_kept_until: { type: [string, 'null'], format: date-time }
         fields:
@@ -23298,6 +23390,23 @@ components:
             campaign_id: { type: [string, 'null'], description: 'The ad campaign id a made lead keeps (a Meta lead ad or an ad chat). No campaign name is kept, so campaign_name stays null when only the id is known.' }
             ad_set_id: { type: [string, 'null'], description: 'The ad set id a made lead keeps.' }
             ad_id: { type: [string, 'null'], description: 'The ad id a made lead keeps.' }
+            landing_page: { type: [string, 'null'], description: 'The page the visit landed on, kept without its query.' }
+            referrer: { type: [string, 'null'], description: 'The site the visit came from, kept without its query.' }
+        payload:
+          type: object
+          description: >
+            What arrived, as far as it is still kept, for reading: a website form's answers and visit, an incoming webhook's
+            fields by path, a Meta lead's notice (ids only), or a WhatsApp message (only for a caller who may read message bodies
+            at every Location). Value by value under the same rules as `fields`: a value that is not shown is `[hidden]` (a
+            restricted field, a click id, a visitor id, a key that names a secret, an address in a message), a name that looks
+            like a phone number or an e-mail address is left out; `masked` counts both. `state`: `shown`; `hidden` (kept, not
+            for this caller); `gone` (moved onto the lead when it was made, or deleted at day 30); `erased`; `none`.
+          required: [state, data, masked]
+          additionalProperties: false
+          properties:
+            state: { type: string, enum: [shown, hidden, gone, erased, none] }
+            data: { description: 'The kept body as JSON, or null.' }
+            masked: { type: integer, minimum: 0 }
     LeadLogSendAgain:
       type: object
       required: [result]
