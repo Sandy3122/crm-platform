@@ -973,3 +973,11 @@ console code (`apps/ops/build/check-web-bundle.ts`).
 - After the UI review: the note has its own tokens (`--color-note`, `--color-note-surface`, light and dark); a note is deleted
   through `ConfirmDialog` (listed in DESIGN_SYSTEM §4 with "delete a quick reply"); the file chip shows in Reply only.
 - Used in: `src/screens/conversation/thread.tsx`, `src/screens/settings/inbox.tsx`
+
+### Template dialog: Media and Advanced tabs (M15-TPL-SEND follow-up, 2027-01-02)
+- Source: project (no new package; no 21st.dev or other outside component). Licence: project code; React Aria `Tabs` (Apache-2.0) through the existing `components/ui/tabs.tsx`.
+- `src/screens/conversation/template-media-tab.tsx` (the header file of a template with a photo, video or document header: a native file input behind a Button, the file's chip with a remove control, the allowed types and size in words, the file shown in the preview bubble through an object URL that is released when it changes) and `template-advanced-tab.tsx` (one required text field per link button that ends in a variable, with the address as it will be). `template-dialog.tsx` shows the tabs only for a template that has such a header or button; a template with neither keeps the single Variables panel.
+- Reuses: the inbox's upload route (`uploadAttachment`) and limits (5 MB photo, 16 MB other), `Field`, `Input`, `Button`, `Tooltip`, `Tabs`, `FormErrorSummary`, `refusalWords`. Nothing new is stored in the browser; the upload happens when Send is pressed.
+- Not on the Advanced tab on purpose: quick-reply payloads (they carry codes of ours, never typed) and other button values (copy code, form, payment, catalogue), which the template list marks as not supported.
+- Bundle cost (gzip, all JavaScript, before and after): 757.31 kB to 759.68 kB (+2.37 kB); the limit stays 760 kB.
+- Tests: `template-fill.test.ts` (the header file and link rules). Browser spec: see the task file.
