@@ -1955,6 +1955,15 @@ Follow-ups:
 - An index on all inbox rows `(tenant_id, received_at desc, id desc)`: the partial `inbox_lead_log` index no longer covers the
   WhatsApp rows. A migration, only if measured.
 - A history per try is not kept: the timeline shows the work items and their last try only.
-- Reviewers: `isolation-auditor` and `ui-reviewer` ran; their high and medium findings are fixed (above). A second look by both
-  after the fixes is due before the merge.
+- The `masked` count slightly over-counts a page address that was only tidied (its query or fragment removed).
+- A page path itself may carry an id or a name (`/thank-you/jane`); only the query and fragment are removed today.
+- No test yet that expired website tracking visits are left out (the code filters `expires_at > now`).
+- **Owner decision:** the older rule, already in `main`, that the contact values of a lead not made yet (a website form's or a
+  webhook's answers) show in "Log details" without `contacts.view` (they are shown field by field under the log's rules). Keep it,
+  or ask for `contacts.view` business-wide as a WhatsApp message now does.
+- Reviewers: `isolation-auditor` ran twice and `ui-reviewer` once. Every high and medium finding is fixed. The second isolation
+  pass found one more medium: a WhatsApp message's phone numbers and names showed with `contacts.view` at any one Location.
+  It is fixed: they need a business-wide `contacts.view`, with a test. Its three lows are fixed too: camelCase secret names
+  (`appKey`, `authKey`, `pinCode`), the same value check for the UTM values in the list and "Where it came from", and every
+  filter checked before the search looks for a person.
 
