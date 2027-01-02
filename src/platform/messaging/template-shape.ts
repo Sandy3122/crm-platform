@@ -8,8 +8,20 @@
 
 /** The header of a template: none, text, or a file that must be given with every send. */
 export type TemplateHeader = 'none' | 'text' | 'image' | 'video' | 'document' | 'other';
-/** What our send cannot fill yet: a media header (needs a file), a variable in the header, a button with a value, a carousel or other layout. */
+/**
+ * What our send cannot fill yet: a variable in the header, a button with a value other than a link suffix, a carousel or
+ * other layout. `media_header` is only what a shape stored before 2027-01-02 (v1) says: a send now fills an image, video or
+ * document header with a file, so the sync no longer writes it.
+ */
 export type TemplateUnsupported = 'media_header' | 'header_variable' | 'buttons' | 'layout';
+
+/** A link button whose address ends in a variable (`https://example.com/{{1}}`): the send gives the text that replaces it. */
+export interface TemplateUrlButton {
+  /** the button's 0-based position among ALL the template's buttons (Gallabox's `index`) */
+  readonly index: number;
+  /** the button's address as the template holds it, the business's own text */
+  readonly url: string;
+}
 
 export interface TemplateShape {
   /** the body text, variables written {{name}} */
@@ -20,11 +32,15 @@ export interface TemplateShape {
   /** a provider's sample template (Gallabox `isSystemTemplate`) */
   readonly sample: boolean;
   readonly unsupported: TemplateUnsupported | null;
+  /** the link buttons that need a value with every send; none when the template has none */
+  readonly urlButtons: readonly TemplateUrlButton[];
 }
 
 const BODY_MAX = 4096;
 const NAME_MAX = 64;
 const VARIABLES_MAX = 50; // the reply route takes at most 50 body values
+const BUTTONS_MAX = 10; // WhatsApp allows at most 10 buttons on a template
+const URL_MAX = 2000;
 const VARIABLE = /\{\{\s*([^{}]+?)\s*\}\}/g;
 const HEADERS: readonly TemplateHeader[] = ['none', 'text', 'image', 'video', 'document', 'other'];
 const UNSUPPORTED: readonly TemplateUnsupported[] = ['media_header', 'header_variable', 'buttons', 'layout'];
@@ -58,12 +74,13 @@ export function missingVariables(shape: TemplateShape, values: Readonly<Record<s
 /** A shape as it is stored in the registry's `params`. */
 export function shapeToParams(s: TemplateShape): Record<string, unknown> {
   return {
-    v: 1,
+    v: 2,
     body: s.body,
     variables: [...s.variables],
     header: s.header,
     sample: s.sample,
     unsupported: s.unsupported,
+    urlButtons: s.urlButtons.map((b) => ({ index: b.index, url: b.url })),
   };
 }
 
@@ -71,7 +88,8 @@ export function shapeToParams(s: TemplateShape): Record<string, unknown> {
 export function shapeFromParams(p: unknown): TemplateShape | undefined {
   if (typeof p !== 'object' || p === null || Array.isArray(p)) return undefined;
   const o = p as Record<string, unknown>;
-  if (o.v !== 1 || typeof o.body !== 'string' || o.body.length > BODY_MAX) return undefined;
+  // v1 (before the file header and the link values) has no link buttons and keeps a media header unsupported until the next sync
+  if ((o.v !== 1 && o.v !== 2) || typeof o.body !== 'string' || o.body.length > BODY_MAX) return undefined;
   if (!Array.isArray(o.variables) || o.variables.length > VARIABLES_MAX) return undefined;
   if (!o.variables.every((v) => typeof v === 'string' && v.length > 0 && v.length <= NAME_MAX))
     return undefined;
@@ -82,12 +100,31 @@ export function shapeFromParams(p: unknown): TemplateShape | undefined {
       : UNSUPPORTED.includes(o.unsupported as TemplateUnsupported)
         ? (o.unsupported as TemplateUnsupported)
         : 'layout';
+  const urlButtons: TemplateUrlButton[] = [];
+  if (o.v === 2) {
+    if (!Array.isArray(o.urlButtons) || o.urlButtons.length > BUTTONS_MAX) return undefined;
+    for (const b of o.urlButtons as unknown[]) {
+      const x = b as Record<string, unknown> | null;
+      if (
+        typeof x !== 'object' ||
+        x === null ||
+        !Number.isInteger(x.index) ||
+        (x.index as number) < 0 ||
+        (x.index as number) >= BUTTONS_MAX ||
+        typeof x.url !== 'string' ||
+        x.url.length > URL_MAX
+      )
+        return undefined;
+      urlButtons.push({ index: x.index as number, url: x.url });
+    }
+  }
   return {
     body: o.body,
     variables: o.variables as string[],
     header,
     sample: o.sample === true,
     unsupported,
+    urlButtons,
   };
 }
 
@@ -97,6 +134,7 @@ export function makeShape(parts: {
   header: TemplateHeader;
   sample: boolean;
   unsupported: TemplateUnsupported | null;
+  urlButtons?: readonly TemplateUrlButton[];
 }): TemplateShape | undefined {
   if (parts.body === undefined || parts.body.length > BODY_MAX) return undefined;
   const variables = variablesIn(parts.body);
@@ -107,5 +145,6 @@ export function makeShape(parts: {
     header: parts.header,
     sample: parts.sample,
     unsupported: parts.unsupported,
+    urlButtons: parts.urlButtons ?? [],
   };
 }
